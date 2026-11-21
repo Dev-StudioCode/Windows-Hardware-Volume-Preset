@@ -12,3 +12,5 @@ bin/
 # Temporary files
 *.tmp
 *~
+preflight_check.py
+

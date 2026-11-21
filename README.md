@@ -1,4 +1,4 @@
-# Audio Hardware Volume Preset (Windhawk Mod)
+# Safe Device Volume Presets (Windhawk Mod)
 
 A [Windhawk](https://windhawk.net/) mod for Windows that automatically sets your audio output hardware (Bluetooth headphones, 3.5mm jack, USB DACs, speakers, etc.) to a specified volume percentage whenever they connect.
 
@@ -30,6 +30,7 @@ This mod solves that problem by listening directly to Windows audio endpoint con
 
 ### Step 3: Configure Your Settings
 Once compiled, go to the **Settings** tab inside the mod's Windhawk page:
+- **Detect and Copy Connected Audio Devices**: Toggle this on and click Save. The mod scans all active playback devices, copies their full names and suggested rule keywords directly to your clipboard, and shows a confirmation popup.
 - **Default Volume (%)**: Fallback volume (e.g., `30%`) applied to any connected playback device.
 - **Max Volume Safety Limit (%)**: Maximum ceiling cap (default `100%`). No device will exceed this limit.
 - **Apply to all devices by default**: Enabled by default. If disabled, only devices matching custom rules will have their volume preset.
