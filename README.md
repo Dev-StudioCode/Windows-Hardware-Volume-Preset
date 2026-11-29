@@ -30,7 +30,7 @@ This mod solves that problem by listening directly to Windows audio endpoint con
 
 ### Step 3: Configure Your Settings
 Once compiled, go to the **Settings** tab inside the mod's Windhawk page:
-- **Detect and Copy Connected Audio Devices**: Toggle this on and click Save. The mod scans all active playback devices, copies their full names and suggested rule keywords directly to your clipboard, and shows a confirmation popup.
+- **Detect and Copy Connected Audio Devices**: Toggle this on and click Save. The mod silently scans all active playback devices in the background and copies their full names and suggested rule keywords to your clipboard (check the Windhawk mod log for output). Turn this option off before saving again if you want to trigger detection another time.
 - **Default Volume (%)**: Fallback volume (e.g., `30%`) applied to any connected playback device.
 - **Max Volume Safety Limit (%)**: Maximum ceiling cap (default `100%`). No device will exceed this limit.
 - **Apply to all devices by default**: Enabled by default. If disabled, only devices matching custom rules will have their volume preset.
@@ -99,7 +99,7 @@ To make your mod available to all Windhawk users directly through the Windhawk i
 
 ## 🛠️ Technical Details
 - **Target Process**: `windhawk.exe` (dedicated standalone tool process)
-- **Compiler**: Clang / LLVM (MinGW-w64) with `-lole32 -lshell32`
+- **Compiler**: Clang / LLVM (MinGW-w64) with `-lole32 -lshell32 -luser32`
 - **Windows APIs**: Core Audio APIs (`IMMDeviceEnumerator`, `IMMNotificationClient`, `IAudioEndpointVolume`, `IPropertyStore`)
 - **Resource Usage**: Event-driven notification system; zero polling loops and zero background CPU usage.
 
