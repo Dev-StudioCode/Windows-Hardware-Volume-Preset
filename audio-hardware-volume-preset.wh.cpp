@@ -58,7 +58,7 @@ so place more specific rules before general ones.
 
 - minVolumeLimit: 0
   $name: 'Minimum Volume Safety Limit (%)'
-  $description: 'Minimum volume floor (0-100) enforced on connect so quiet or Bluetooth devices are boosted to at least this level. Set to 0 to disable.'
+  $description: 'Minimum volume floor (0-100) enforced on connect so quiet or Bluetooth devices are boosted to at least this level (keep below Max Volume Safety Limit; set 0 to disable).'
 
 - maxVolumeLimit: 100
   $name: 'Max Volume Safety Limit (%)'
@@ -468,6 +468,11 @@ static void LoadSettings(bool settingsChanged) {
   g_defaultVolume = ClampInt(Wh_GetIntSetting(L"defaultVolume"), 0, 100);
   g_minVolumeLimit = ClampInt(Wh_GetIntSetting(L"minVolumeLimit"), 0, 100);
   g_maxVolumeLimit = ClampInt(Wh_GetIntSetting(L"maxVolumeLimit"), 0, 100);
+  bool minClampedToMax = false;
+  if (g_minVolumeLimit > g_maxVolumeLimit) {
+    g_minVolumeLimit = g_maxVolumeLimit;
+    minClampedToMax = true;
+  }
 
   g_applyToAllDevices = Wh_GetIntSetting(L"applyToAllDevices");
   g_autoUnmute = Wh_GetIntSetting(L"autoUnmute");
@@ -502,6 +507,11 @@ static void LoadSettings(bool settingsChanged) {
 
   ReleaseSRWLockExclusive(&g_lock);
 
+  if (minClampedToMax) {
+    Wh_Log(L"Warning: Minimum Volume exceeded Max Volume; clamped Minimum "
+           L"Volume to %d%%.",
+           minLimit);
+  }
   Wh_Log(L"Settings loaded. Default Vol: %d%%, Min Limit: %d%%, Max Limit: %d%%, "
          L"Apply All: %d, Startup: %d, Prevent Switch: %d, Rules count: %zu",
          defVol, minLimit, maxLimit, applyAll, applyStartup, preventSwitch,

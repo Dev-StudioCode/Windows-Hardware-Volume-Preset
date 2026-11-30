@@ -58,7 +58,7 @@ If you prefer not to install Windhawk, a lightweight native Win32 system tray ve
 | :--- | :--- | :--- |
 | **Detect and Copy Connected Audio Devices** | `false` | Turn on and click **Save** to silently scan connected render devices and copy their names and suggested keywords to your clipboard (and log output). Toggle off and save before running again. |
 | **Default Volume (%)** | `30` | Fallback volume (`0-100`) applied on connect when no custom rule matches and **Apply to all devices by default** is enabled. |
-| **Minimum Volume Safety Limit (%)** | `0` | Minimum volume floor (`0-100`) enforced on connect so quiet or Bluetooth devices are boosted to at least this level (`0` disables). |
+| **Minimum Volume Safety Limit (%)** | `0` | Minimum volume floor (`0-100`) enforced on connect so quiet or Bluetooth devices are boosted to at least this level (must not exceed Max Volume Safety Limit; `0` disables). |
 | **Max Volume Safety Limit (%)** | `100` | Maximum volume ceiling (`0-100`) enforced on connect. Takes priority over Minimum Volume if set lower, and does not restrict manual adjustments afterward. |
 | **Apply to all devices by default** | `true` | If enabled, unmatched devices use Default Volume. If disabled, unmatched devices keep their current volume unless outside the Minimum/Maximum Safety Limits. |
 | **Unmute on connect** | `true` | Automatically unmutes the playback endpoint when adjusting its volume. |

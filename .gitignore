@@ -13,8 +13,3 @@ bin/
 *.tmp
 *~
 preflight_check.py
-
-# AI review and handoff notes
-WINDHAWK_HANDOFF.md
-review.md
-ai review.md
