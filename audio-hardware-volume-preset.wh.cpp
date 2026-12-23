@@ -1,13 +1,13 @@
 // ==WindhawkMod==
 // @id              audio-hardware-volume-preset
-// @name            Safe Device Volume Presets
-// @description     Auto-set safe minimum/maximum volume limits and presets for Bluetooth headphones, speakers, earbuds, AUX, and USB DACs on connect, unmute sound, and optionally prevent auto-switching default output
-// @version         1.5.0
+// @name            Safe Audio & Headphone Volume Guard
+// @description     Stop sudden Bluetooth, headphone & USB DAC volume blasts with auto limits, presets, and output switching lock
+// @version         1.6.0
 // @author          Dev-StudioCode
 // @github          https://github.com/Dev-StudioCode
 // @homepage        https://github.com/Dev-StudioCode/Windows-Hardware-Volume-Preset
 // @include         windhawk.exe
-// @compilerOptions -lole32 -lshell32 -luser32
+// @compilerOptions -lole32 -lshell32 -luser32 -lgdi32 -ldwmapi -lgdiplus
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
@@ -1080,7 +1080,7 @@ static DWORD WINAPI AudioMonitorThread(LPVOID /*lpParam*/) {
 }
 
 BOOL WhTool_ModInit() {
-  Wh_Log(L"Safe Device Volume Presets tool mod initializing...");
+  Wh_Log(L"Safe Audio & Headphone Volume Guard tool mod initializing...");
 
   LoadSettings(false);
 
@@ -1108,12 +1108,12 @@ BOOL WhTool_ModInit() {
     return FALSE;
   }
 
-  Wh_Log(L"Safe Device Volume Presets tool mod initialized successfully.");
+  Wh_Log(L"Safe Audio & Headphone Volume Guard tool mod initialized successfully.");
   return TRUE;
 }
 
 void WhTool_ModUninit() {
-  Wh_Log(L"Safe Device Volume Presets tool mod uninitializing...");
+  Wh_Log(L"Safe Audio & Headphone Volume Guard tool mod uninitializing...");
 
   if (g_hStopEvent) {
     SetEvent(g_hStopEvent);
@@ -1141,7 +1141,7 @@ void WhTool_ModUninit() {
     g_hWorkEvent = NULL;
   }
 
-  Wh_Log(L"Safe Device Volume Presets tool mod uninitialized.");
+  Wh_Log(L"Safe Audio & Headphone Volume Guard tool mod uninitialized.");
 }
 
 void WhTool_ModSettingsChanged() {
@@ -1149,6 +1149,7 @@ void WhTool_ModSettingsChanged() {
   LoadSettings(true);
 }
 
+// clang-format off
 ////////////////////////////////////////////////////////////////////////////////
 // Windhawk tool mod implementation for mods which don't need to inject to other
 // processes or hook other functions. Context:
@@ -1325,3 +1326,4 @@ void Wh_ModUninit() {
   WhTool_ModUninit();
   ExitProcess(0);
 }
+// clang-format on
