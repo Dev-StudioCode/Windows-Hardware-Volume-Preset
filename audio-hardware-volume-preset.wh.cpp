@@ -76,6 +76,23 @@ so place more specific rules before general ones.
   $name: 'Apply on mod startup'
   $description: 'Apply volume preset or safety limits to the current default audio device when the mod initializes.'
 
+- showHudToast: true
+  $name: 'Show Mini-HUD notification pill'
+  $description: 'Briefly displays a subtle Windows 11 dark/light pill on screen when a preset, safety limit, or output lock triggers.'
+
+- hudDurationMs: 1500
+  $name: 'Mini-HUD display duration (ms)'
+  $description: 'How long the notification pill stays visible before fading out (500 to 5000 ms).'
+
+- hudCorner: bottomRight
+  $name: 'Mini-HUD corner placement'
+  $description: 'Corner of your primary screen work area where the notification pill appears.'
+  $options:
+  - bottomRight: Bottom right
+  - bottomLeft: Bottom left
+  - topRight: Top right
+  - topLeft: Top left
+
 - preventOutputAutoSwitch: false
   $name: 'Prevent auto-switching audio output'
   $description: 'When enabled, keeps your previously selected default playback device active when a newly plugged-in Type-C DAC, AUX, or Bluetooth device connects instead of letting Windows switch output automatically.'
@@ -91,9 +108,12 @@ so place more specific rules before general ones.
 // ==/WindhawkModSettings==
 
 #include <initguid.h>
+#include <dwmapi.h>
 #include <endpointvolume.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <mmdeviceapi.h>
+#include <objidl.h>
+#include <gdiplus.h>
 #include <windhawk_utils.h>
 
 #include <algorithm>
@@ -142,6 +162,27 @@ struct IPolicyConfig : public IUnknown {
   virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility(PCWSTR, INT) = 0;
 };
 
+enum class HudCorner {
+  BottomRight,
+  BottomLeft,
+  TopRight,
+  TopLeft,
+};
+
+enum class HudAccent {
+  PresetBlue,
+  LimitAmber,
+  LockGreen,
+};
+
+struct HudToastPayload {
+  std::wstring title;
+  std::wstring subtitle;
+  HudAccent accent;
+  int durationMs;
+  HudCorner corner;
+};
+
 // Global Configuration & State
 static SRWLOCK g_lock = SRWLOCK_INIT;
 static int g_defaultVolume = 30;
@@ -151,11 +192,24 @@ static BOOL g_applyToAllDevices = TRUE;
 static BOOL g_autoUnmute = TRUE;
 static BOOL g_applyOnStartup = TRUE;
 static BOOL g_preventOutputAutoSwitch = FALSE;
+static BOOL g_showHudToast = TRUE;
+static int g_hudDurationMs = 1500;
+static HudCorner g_hudCorner = HudCorner::BottomRight;
 static std::vector<DeviceRule> g_rules;
+
+// Mini-HUD UI thread and layered window state
+static constexpr UINT WM_APP_SHOW_HUD = WM_APP + 1;
+static constexpr UINT_PTR kHudAnimTimerId = 1;
+static constexpr WCHAR kHudWindowClass[] = L"SafeAudioVolumeGuardHudWnd";
+static SRWLOCK g_hudLock = SRWLOCK_INIT;
+static HWND g_hudHwnd = NULL;
+static HANDLE g_hHudThread = NULL;
+static HANDLE g_hHudReadyEvent = NULL;
 
 // Debouncing state to prevent rapid duplicate events from Windows (worker thread only)
 static std::wstring g_lastDeviceId;
 static ULONGLONG g_lastApplyTick = 0;
+static ULONGLONG g_lastBlockedHudTick = 0;
 
 // Tracked default playback endpoints and recent device connection state (worker thread only)
 static constexpr ULONGLONG kAutoSwitchWindowMs = 5000;
@@ -289,6 +343,426 @@ static std::wstring GetSuggestedKeyword(const std::wstring &friendlyName) {
     }
   }
   return friendlyName;
+}
+
+struct HudWindowState {
+  HBITMAP hBitmap;
+  SIZE bmpSize;
+  POINT dstPos;
+  int phase; // 0=hidden, 1=fade-in, 2=hold, 3=fade-out
+  ULONGLONG phaseStartTick;
+  int holdMs;
+  BYTE currentAlpha;
+};
+
+static bool IsWindowsLightTheme() {
+  DWORD value = 0;
+  DWORD size = sizeof(value);
+  LSTATUS st = RegGetValueW(
+      HKEY_CURRENT_USER,
+      L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+      L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &value, &size);
+  return (st == ERROR_SUCCESS && value == 1);
+}
+
+static void AddRoundedRectPath(Gdiplus::GraphicsPath &path, Gdiplus::REAL x,
+                               Gdiplus::REAL y, Gdiplus::REAL w,
+                               Gdiplus::REAL h, Gdiplus::REAL radius) {
+  Gdiplus::REAL d = radius * 2.0f;
+  path.Reset();
+  path.AddArc(x, y, d, d, 180.0f, 90.0f);
+  path.AddArc(x + w - d, y, d, d, 270.0f, 90.0f);
+  path.AddArc(x + w - d, y + h - d, d, d, 0.0f, 90.0f);
+  path.AddArc(x, y + h - d, d, d, 90.0f, 90.0f);
+  path.CloseFigure();
+}
+
+static HBITMAP RenderHudPillBitmap(const HudToastPayload &payload, SIZE *outSize,
+                                   POINT *outPos) {
+  HDC screenDC = GetDC(NULL);
+  int dpi = screenDC ? GetDeviceCaps(screenDC, LOGPIXELSX) : 96;
+  if (dpi <= 0) {
+    dpi = 96;
+  }
+
+  int width = MulDiv(340, dpi, 96);
+  int height = MulDiv(68, dpi, 96);
+  int margin = MulDiv(18, dpi, 96);
+
+  RECT workArea = {0, 0, 1920, 1040};
+  SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
+
+  int posX = workArea.right - width - margin;
+  int posY = workArea.bottom - height - margin;
+  switch (payload.corner) {
+  case HudCorner::BottomLeft:
+    posX = workArea.left + margin;
+    posY = workArea.bottom - height - margin;
+    break;
+  case HudCorner::TopRight:
+    posX = workArea.right - width - margin;
+    posY = workArea.top + margin;
+    break;
+  case HudCorner::TopLeft:
+    posX = workArea.left + margin;
+    posY = workArea.top + margin;
+    break;
+  case HudCorner::BottomRight:
+  default:
+    posX = workArea.right - width - margin;
+    posY = workArea.bottom - height - margin;
+    break;
+  }
+
+  *outSize = {width, height};
+  *outPos = {posX, posY};
+
+  BITMAPINFO bi = {};
+  bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bi.bmiHeader.biWidth = width;
+  bi.bmiHeader.biHeight = -height;
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  bi.bmiHeader.biCompression = BI_RGB;
+
+  void *bits = NULL;
+  HBITMAP hBmp =
+      CreateDIBSection(screenDC, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+  if (!hBmp || !bits) {
+    if (screenDC) {
+      ReleaseDC(NULL, screenDC);
+    }
+    return NULL;
+  }
+
+  HDC memDC = CreateCompatibleDC(screenDC);
+  HGDIOBJ oldBmp = SelectObject(memDC, hBmp);
+  if (screenDC) {
+    ReleaseDC(NULL, screenDC);
+  }
+
+  {
+    Gdiplus::Graphics g(memDC);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+    g.Clear(Gdiplus::Color(0, 0, 0, 0));
+
+    bool light = IsWindowsLightTheme();
+    Gdiplus::Color bgColor = light ? Gdiplus::Color(246, 249, 251, 255)
+                                   : Gdiplus::Color(244, 24, 29, 39);
+    Gdiplus::Color borderColor = light ? Gdiplus::Color(64, 0, 0, 0)
+                                       : Gdiplus::Color(72, 255, 255, 255);
+    Gdiplus::Color titleColor = light ? Gdiplus::Color(255, 22, 26, 34)
+                                      : Gdiplus::Color(255, 245, 248, 252);
+    Gdiplus::Color subColor = light ? Gdiplus::Color(255, 88, 99, 117)
+                                    : Gdiplus::Color(255, 168, 180, 199);
+
+    Gdiplus::Color accentColor;
+    switch (payload.accent) {
+    case HudAccent::LimitAmber:
+      accentColor = light ? Gdiplus::Color(255, 198, 125, 0)
+                          : Gdiplus::Color(255, 255, 185, 0);
+      break;
+    case HudAccent::LockGreen:
+      accentColor = light ? Gdiplus::Color(255, 16, 124, 16)
+                          : Gdiplus::Color(255, 86, 211, 100);
+      break;
+    case HudAccent::PresetBlue:
+    default:
+      accentColor = light ? Gdiplus::Color(255, 0, 120, 212)
+                          : Gdiplus::Color(255, 76, 194, 255);
+      break;
+    }
+
+    Gdiplus::REAL radius = (Gdiplus::REAL)MulDiv(12, dpi, 96);
+    Gdiplus::GraphicsPath cardPath;
+    AddRoundedRectPath(cardPath, 1.0f, 1.0f, (Gdiplus::REAL)(width - 2),
+                       (Gdiplus::REAL)(height - 2), radius);
+
+    Gdiplus::SolidBrush bgBrush(bgColor);
+    g.FillPath(&bgBrush, &cardPath);
+
+    Gdiplus::Pen borderPen(borderColor, 1.0f);
+    g.DrawPath(&borderPen, &cardPath);
+
+    // Accent bar on left edge
+    Gdiplus::REAL barX = (Gdiplus::REAL)MulDiv(10, dpi, 96);
+    Gdiplus::REAL barY = (Gdiplus::REAL)MulDiv(13, dpi, 96);
+    Gdiplus::REAL barW = (Gdiplus::REAL)MulDiv(4, dpi, 96);
+    Gdiplus::REAL barH = (Gdiplus::REAL)(height - MulDiv(26, dpi, 96));
+    Gdiplus::GraphicsPath barPath;
+    AddRoundedRectPath(barPath, barX, barY, barW, barH, barW / 2.0f);
+    Gdiplus::SolidBrush accentBrush(accentColor);
+    g.FillPath(&accentBrush, &barPath);
+
+    Gdiplus::REAL textX = (Gdiplus::REAL)MulDiv(24, dpi, 96);
+    Gdiplus::REAL textW = (Gdiplus::REAL)(width - MulDiv(36, dpi, 96));
+
+    Gdiplus::FontFamily fontFamily(L"Segoe UI");
+    Gdiplus::Font titlePtFont(&fontFamily, 10.5f, Gdiplus::FontStyleBold,
+                              Gdiplus::UnitPoint);
+    Gdiplus::Font subPtFont(&fontFamily, 9.2f, Gdiplus::FontStyleRegular,
+                            Gdiplus::UnitPoint);
+
+    Gdiplus::StringFormat fmt;
+    fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+    fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+    Gdiplus::SolidBrush titleBrush(titleColor);
+    Gdiplus::SolidBrush subBrush(subColor);
+
+    Gdiplus::RectF titleRect(textX, (Gdiplus::REAL)MulDiv(12, dpi, 96), textW,
+                             (Gdiplus::REAL)MulDiv(22, dpi, 96));
+    Gdiplus::RectF subRect(textX, (Gdiplus::REAL)MulDiv(36, dpi, 96), textW,
+                           (Gdiplus::REAL)MulDiv(20, dpi, 96));
+
+    g.DrawString(payload.title.c_str(), -1, &titlePtFont, titleRect, &fmt,
+                 &titleBrush);
+    g.DrawString(payload.subtitle.c_str(), -1, &subPtFont, subRect, &fmt,
+                 &subBrush);
+  }
+
+  SelectObject(memDC, oldBmp);
+  DeleteDC(memDC);
+  return hBmp;
+}
+
+static void ApplyHudFrame(HWND hwnd, HudWindowState *state, BYTE alpha) {
+  if (!state || !state->hBitmap) {
+    return;
+  }
+
+  HDC screenDC = GetDC(NULL);
+  HDC memDC = CreateCompatibleDC(screenDC);
+  HGDIOBJ oldBmp = SelectObject(memDC, state->hBitmap);
+
+  POINT ptSrc = {0, 0};
+  BLENDFUNCTION bf = {};
+  bf.BlendOp = AC_SRC_OVER;
+  bf.SourceConstantAlpha = alpha;
+  bf.AlphaFormat = AC_SRC_ALPHA;
+
+  UpdateLayeredWindow(hwnd, screenDC, &state->dstPos, &state->bmpSize, memDC,
+                      &ptSrc, 0, &bf, ULW_ALPHA);
+
+  SelectObject(memDC, oldBmp);
+  DeleteDC(memDC);
+  if (screenDC) {
+    ReleaseDC(NULL, screenDC);
+  }
+  state->currentAlpha = alpha;
+}
+
+static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
+                                   LPARAM lParam) {
+  HudWindowState *state =
+      (HudWindowState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+
+  switch (msg) {
+  case WM_CREATE: {
+    state = new HudWindowState{};
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)state);
+    DWM_WINDOW_CORNER_PREFERENCE pref = DWMWCP_ROUND;
+    DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref,
+                          sizeof(pref));
+    return 0;
+  }
+
+  case WM_APP_SHOW_HUD: {
+    HudToastPayload *payload = (HudToastPayload *)lParam;
+    if (!payload) {
+      return 0;
+    }
+
+    if (state) {
+      if (state->hBitmap) {
+        DeleteObject(state->hBitmap);
+        state->hBitmap = NULL;
+      }
+      state->hBitmap =
+          RenderHudPillBitmap(*payload, &state->bmpSize, &state->dstPos);
+      state->holdMs = ClampInt(payload->durationMs, 500, 5000);
+      if (state->hBitmap) {
+        state->phase = 1;
+        state->phaseStartTick = GetTickCount64();
+        ApplyHudFrame(hwnd, state, 25);
+        SetWindowPos(hwnd, HWND_TOPMOST, state->dstPos.x, state->dstPos.y,
+                     state->bmpSize.cx, state->bmpSize.cy,
+                     SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetTimer(hwnd, kHudAnimTimerId, 16, NULL);
+      }
+    }
+    delete payload;
+    return 0;
+  }
+
+  case WM_TIMER: {
+    if (wParam != kHudAnimTimerId || !state || state->phase == 0) {
+      return 0;
+    }
+
+    ULONGLONG elapsed = GetTickCount64() - state->phaseStartTick;
+    if (state->phase == 1) {
+      // Fade in over 150ms
+      if (elapsed >= 150) {
+        ApplyHudFrame(hwnd, state, 255);
+        state->phase = 2;
+        state->phaseStartTick = GetTickCount64();
+      } else {
+        BYTE a = (BYTE)ClampInt((int)(elapsed * 255 / 150), 25, 255);
+        ApplyHudFrame(hwnd, state, a);
+      }
+    } else if (state->phase == 2) {
+      if (elapsed >= (ULONGLONG)state->holdMs) {
+        state->phase = 3;
+        state->phaseStartTick = GetTickCount64();
+      }
+    } else if (state->phase == 3) {
+      // Fade out over 250ms
+      if (elapsed >= 250) {
+        KillTimer(hwnd, kHudAnimTimerId);
+        ShowWindow(hwnd, SW_HIDE);
+        state->phase = 0;
+      } else {
+        BYTE a = (BYTE)ClampInt(255 - (int)(elapsed * 255 / 250), 0, 255);
+        ApplyHudFrame(hwnd, state, a);
+      }
+    }
+    return 0;
+  }
+
+  case WM_CLOSE:
+    KillTimer(hwnd, kHudAnimTimerId);
+    DestroyWindow(hwnd);
+    return 0;
+
+  case WM_DESTROY:
+    if (state) {
+      if (state->hBitmap) {
+        DeleteObject(state->hBitmap);
+        state->hBitmap = NULL;
+      }
+      delete state;
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    }
+    PostQuitMessage(0);
+    return 0;
+
+  default:
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+  }
+}
+
+static DWORD WINAPI HudThreadProc(LPVOID /*lpParam*/) {
+  Gdiplus::GdiplusStartupInput gdipInput;
+  ULONG_PTR gdipToken = 0;
+  Gdiplus::Status st = Gdiplus::GdiplusStartup(&gdipToken, &gdipInput, nullptr);
+  if (st != Gdiplus::Ok) {
+    Wh_Log(L"GdiplusStartup failed: %d", (int)st);
+    if (g_hHudReadyEvent) {
+      SetEvent(g_hHudReadyEvent);
+    }
+    return 1;
+  }
+
+  HINSTANCE hInst = GetModuleHandleW(NULL);
+  WNDCLASSEXW wc = {};
+  wc.cbSize = sizeof(WNDCLASSEXW);
+  wc.lpfnWndProc = HudWndProc;
+  wc.hInstance = hInst;
+  wc.lpszClassName = kHudWindowClass;
+
+  ATOM atom = RegisterClassExW(&wc);
+  HWND hwnd = NULL;
+  if (atom) {
+    hwnd = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST |
+            WS_EX_NOACTIVATE,
+        kHudWindowClass, L"", WS_POPUP, 0, 0, 1, 1, NULL, NULL, hInst, NULL);
+  }
+
+  AcquireSRWLockExclusive(&g_hudLock);
+  g_hudHwnd = hwnd;
+  ReleaseSRWLockExclusive(&g_hudLock);
+
+  if (g_hHudReadyEvent) {
+    SetEvent(g_hHudReadyEvent);
+  }
+
+  if (hwnd) {
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+  }
+
+  AcquireSRWLockExclusive(&g_hudLock);
+  g_hudHwnd = NULL;
+  ReleaseSRWLockExclusive(&g_hudLock);
+
+  if (atom) {
+    UnregisterClassW(kHudWindowClass, hInst);
+  }
+  Gdiplus::GdiplusShutdown(gdipToken);
+  return 0;
+}
+
+static void StartHudThread() {
+  g_hHudReadyEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+  g_hHudThread = CreateThread(NULL, 0, HudThreadProc, NULL, 0, NULL);
+  if (g_hHudThread && g_hHudReadyEvent) {
+    WaitForSingleObject(g_hHudReadyEvent, 2000);
+  }
+  if (g_hHudReadyEvent) {
+    CloseHandle(g_hHudReadyEvent);
+    g_hHudReadyEvent = NULL;
+  }
+}
+
+static void StopHudThread() {
+  HWND hwnd = NULL;
+  AcquireSRWLockExclusive(&g_hudLock);
+  hwnd = g_hudHwnd;
+  g_hudHwnd = NULL;
+  ReleaseSRWLockExclusive(&g_hudLock);
+
+  if (hwnd) {
+    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+  }
+  if (g_hHudThread) {
+    WaitForSingleObject(g_hHudThread, 3000);
+    CloseHandle(g_hHudThread);
+    g_hHudThread = NULL;
+  }
+}
+
+static void ShowHudNotification(const std::wstring &title,
+                                const std::wstring &subtitle,
+                                HudAccent accent) {
+  AcquireSRWLockShared(&g_lock);
+  BOOL enabled = g_showHudToast;
+  int durationMs = g_hudDurationMs;
+  HudCorner corner = g_hudCorner;
+  ReleaseSRWLockShared(&g_lock);
+
+  if (!enabled) {
+    return;
+  }
+
+  AcquireSRWLockShared(&g_hudLock);
+  HWND hwnd = g_hudHwnd;
+  ReleaseSRWLockShared(&g_hudLock);
+
+  if (!hwnd) {
+    return;
+  }
+
+  HudToastPayload *payload =
+      new HudToastPayload{title, subtitle, accent, durationMs, corner};
+  if (!PostMessageW(hwnd, WM_APP_SHOW_HUD, 0, (LPARAM)payload)) {
+    delete payload;
+  }
 }
 
 // Thread that enumerates all active playback devices and exports them to clipboard
@@ -435,6 +909,10 @@ static DWORD WINAPI ExportDevicesThread(LPVOID /*lpParam*/) {
 
   if (copied) {
     Wh_Log(L"ExportDevicesThread: Successfully copied %u device(s) to clipboard.", count);
+    ShowHudNotification(
+        L"Audio Devices Copied",
+        L"Copied " + std::to_wstring(count) + L" device rule(s) to clipboard",
+        HudAccent::PresetBlue);
   } else if (!clipboardOpened) {
     Wh_Log(L"ExportDevicesThread: Failed to open clipboard (error=%lu). See detected device list logged above.",
            clipErr);
@@ -478,6 +956,20 @@ static void LoadSettings(bool settingsChanged) {
   g_autoUnmute = Wh_GetIntSetting(L"autoUnmute");
   g_applyOnStartup = Wh_GetIntSetting(L"applyOnStartup");
   g_preventOutputAutoSwitch = Wh_GetIntSetting(L"preventOutputAutoSwitch");
+  g_showHudToast = Wh_GetIntSetting(L"showHudToast");
+  g_hudDurationMs = ClampInt(Wh_GetIntSetting(L"hudDurationMs"), 500, 5000);
+
+  WindhawkUtils::StringSetting hudCornerSetting =
+      WindhawkUtils::StringSetting::make(L"hudCorner");
+  if (wcscmp(hudCornerSetting.get(), L"bottomLeft") == 0) {
+    g_hudCorner = HudCorner::BottomLeft;
+  } else if (wcscmp(hudCornerSetting.get(), L"topRight") == 0) {
+    g_hudCorner = HudCorner::TopRight;
+  } else if (wcscmp(hudCornerSetting.get(), L"topLeft") == 0) {
+    g_hudCorner = HudCorner::TopLeft;
+  } else {
+    g_hudCorner = HudCorner::BottomRight;
+  }
 
   g_rules.clear();
   for (int i = 0; i < 100; i++) {
@@ -651,8 +1143,15 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId) {
   hr = pDevice->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, NULL,
                          (void **)&pEndpointVolume);
   if (SUCCEEDED(hr) && pEndpointVolume) {
+    int beforeVol = -1;
+    float fBefore = 0.0f;
+    if (SUCCEEDED(pEndpointVolume->GetMasterVolumeLevelScalar(&fBefore))) {
+      beforeVol = ClampInt((int)(fBefore * 100.0f + 0.5f), 0, 100);
+    }
+
     int finalTarget = -1;
     bool shouldApply = false;
+    bool wasClamped = false;
 
     if (ruleTarget >= 0 || applyAll) {
       if (ruleTarget >= 0) {
@@ -670,28 +1169,24 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId) {
         Wh_Log(L"  -> Clamped target volume %d%% to safety limits [%d%%, %d%%] -> %d%%",
                finalTarget, minLimit, maxLimit, clampedTarget);
         finalTarget = clampedTarget;
+        wasClamped = true;
       }
       shouldApply = true;
-    } else {
+    } else if (beforeVol >= 0) {
       // No rule matched and applyToAllDevices is disabled: enforce Min/Max range only
-      float fCurrent = 0.0f;
-      HRESULT hrRead = pEndpointVolume->GetMasterVolumeLevelScalar(&fCurrent);
-      if (SUCCEEDED(hrRead)) {
-        int currentVol = ClampInt((int)(fCurrent * 100.0f + 0.5f), 0, 100);
-        int clampedCurrent = ClampVolumeToLimits(currentVol, minLimit, maxLimit);
-        if (clampedCurrent != currentVol) {
-          finalTarget = clampedCurrent;
-          shouldApply = true;
-          Wh_Log(L"  -> Current volume %d%% outside safety limits [%d%%, %d%%] -> %d%%",
-                 currentVol, minLimit, maxLimit, finalTarget);
-        } else {
-          Wh_Log(L"  -> Current volume %d%% is within safety limits [%d%%, %d%%], leaving unchanged.",
-                 currentVol, minLimit, maxLimit);
-        }
+      int clampedCurrent = ClampVolumeToLimits(beforeVol, minLimit, maxLimit);
+      if (clampedCurrent != beforeVol) {
+        finalTarget = clampedCurrent;
+        shouldApply = true;
+        wasClamped = true;
+        Wh_Log(L"  -> Current volume %d%% outside safety limits [%d%%, %d%%] -> %d%%",
+               beforeVol, minLimit, maxLimit, finalTarget);
       } else {
-        Wh_Log(L"  -> Failed to read current volume on \"%s\" (hr=0x%08X)",
-               szFriendlyName, hrRead);
+        Wh_Log(L"  -> Current volume %d%% is within safety limits [%d%%, %d%%], leaving unchanged.",
+               beforeVol, minLimit, maxLimit);
       }
+    } else {
+      Wh_Log(L"  -> Failed to read current volume on \"%s\"", szFriendlyName);
     }
 
     if (shouldApply && finalTarget >= 0) {
@@ -700,6 +1195,23 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId) {
       if (SUCCEEDED(hr)) {
         Wh_Log(L"  -> Volume successfully applied: %d%% on \"%s\"",
                finalTarget, szFriendlyName);
+
+        std::wstring hudSub;
+        HudAccent accent = HudAccent::PresetBlue;
+        if (beforeVol >= 0 && beforeVol > finalTarget) {
+          hudSub = L"Clamped " + std::to_wstring(beforeVol) + L"% -> " +
+                   std::to_wstring(finalTarget) + L"%";
+          accent = HudAccent::LimitAmber;
+        } else if (beforeVol >= 0 && beforeVol < finalTarget) {
+          hudSub = L"Raised " + std::to_wstring(beforeVol) + L"% -> " +
+                   std::to_wstring(finalTarget) +
+                   (wasClamped || !applyAll ? L"% (Min Floor)" : L"%");
+        } else {
+          hudSub = L"Preset applied · " + std::to_wstring(finalTarget) + L"%";
+        }
+        if (beforeVol != finalTarget || ruleTarget >= 0) {
+          ShowHudNotification(szFriendlyName, hudSub, accent);
+        }
       } else {
         Wh_Log(L"  -> Failed to set volume on \"%s\" (hr=0x%08X)",
                szFriendlyName, hr);
@@ -876,6 +1388,33 @@ static void InitTrackedDefaults() {
   }
 }
 
+static std::wstring GetDeviceFriendlyName(LPCWSTR deviceId) {
+  std::wstring name = L"new audio output";
+  if (!deviceId || !*deviceId || !g_pEnumerator) {
+    return name;
+  }
+
+  IMMDevice *pDev = NULL;
+  if (FAILED(g_pEnumerator->GetDevice(deviceId, &pDev)) || !pDev) {
+    return name;
+  }
+
+  IPropertyStore *pProps = NULL;
+  if (SUCCEEDED(pDev->OpenPropertyStore(STGM_READ, &pProps)) && pProps) {
+    PROPVARIANT varName;
+    PropVariantInit(&varName);
+    if (SUCCEEDED(pProps->GetValue(PKEY_Device_FriendlyName, &varName))) {
+      if (varName.vt == VT_LPWSTR && varName.pwszVal && varName.pwszVal[0]) {
+        name = varName.pwszVal;
+      }
+      PropVariantClear(&varName);
+    }
+    pProps->Release();
+  }
+  pDev->Release();
+  return name;
+}
+
 static void HandleDefaultChanged(const AudioEvent &ev) {
   int roleIdx = (int)ev.role;
   if (roleIdx < 0 || roleIdx >= 3) {
@@ -919,6 +1458,13 @@ static void HandleDefaultChanged(const AudioEvent &ev) {
         g_selfRevertTicks[roleIdx] = now;
         Wh_Log(L"  -> Prevented auto-switch for role=%d: restored previous default \"%s\"",
                roleIdx, prevId.c_str());
+        if (g_lastBlockedHudTick == 0 || (now - g_lastBlockedHudTick) >= 1500) {
+          g_lastBlockedHudTick = now;
+          std::wstring devName = GetDeviceFriendlyName(ev.deviceId.c_str());
+          ShowHudNotification(L"Kept Current Output",
+                              L"Blocked switch to " + devName,
+                              HudAccent::LockGreen);
+        }
         return;
       }
     }
@@ -1098,9 +1644,12 @@ BOOL WhTool_ModInit() {
     return FALSE;
   }
 
+  StartHudThread();
+
   g_hWorkerThread = CreateThread(NULL, 0, AudioMonitorThread, NULL, 0, NULL);
   if (!g_hWorkerThread) {
     Wh_Log(L"CreateThread failed: %d", GetLastError());
+    StopHudThread();
     CloseHandle(g_hWorkEvent);
     g_hWorkEvent = NULL;
     CloseHandle(g_hStopEvent);
@@ -1130,6 +1679,8 @@ void WhTool_ModUninit() {
     CloseHandle(g_hExportThread);
     g_hExportThread = NULL;
   }
+
+  StopHudThread();
 
   if (g_hStopEvent) {
     CloseHandle(g_hStopEvent);
