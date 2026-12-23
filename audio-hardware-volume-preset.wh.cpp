@@ -12,37 +12,69 @@
 
 // ==WindhawkModReadme==
 /*
-# Safe Device Volume Presets
+# Safe Audio & Headphone Volume Guard
 
-Automatically sets your headphones, speakers, Bluetooth headsets, USB-C DACs,
-or any other audio playback hardware to a configured preset volume or safe
-min/max volume range whenever they connect.
+Never get blasted by surprise 100% Bluetooth volume, blown-out USB-C DAC
+levels, or monitors stealing your audio output again. Set safe min/max limits,
+per-device presets, live volume ceiling protection, and optional output switch
+blocking in seconds.
 
-## Key Features
-- **Prevent Sudden Hearing Blasts:** Never plug in headphones or reconnect
-Bluetooth devices only to be blasted by 100% volume again.
-- **Minimum & Maximum Volume Safety Limits:** Enforce a global floor (for
-Bluetooth devices that reconnect too quietly after phone use) and a ceiling cap
-(to protect sensitive IEMs and ears). When "Apply to all devices by default" is
-off, comfortable volumes inside your safe range are left untouched.
-- **Prevent Auto-Switching Audio Output (Optional):** Disabled by default. When
-enabled, keeps your previously selected default playback device active instead
-of letting Windows automatically switch output when a new USB-C DAC, AUX jack,
-or Bluetooth headset connects.
-- **Smart Hardware Matching:** Supports flexible keyword and token matching. You
-can enter simple keywords (like `AirPods`, `Sony`, `DAC`, `Speakers`) or full
-device names.
-- **One-Click Device Detection:** Silently scan connected audio devices in the
-background and copy their names and suggested rule keywords to your clipboard.
-- **Auto-Unmute & Startup Support:** Optionally unmute devices on connection and
-apply presets at startup.
-- **Safe & Efficient:** Runs as a dedicated background tool mod using standard
-Windows Core Audio event notifications (`IMMNotificationClient`). Zero polling,
-zero idle CPU usage.
+## Works Out of the Box (3-Step Quick Start)
+
+1. **Install and forget:** Out of the box, newly connected headphones, speakers,
+and Bluetooth headsets are automatically set to a safe **30% Default Volume**.
+2. **Protect sensitive IEMs or earbuds (optional):** Set **Max Volume Safety
+Limit (%)** to your safe ceiling (and enable **Lock Max Volume Ceiling in real
+time** if you want keyboard media keys or scroll wheels blocked from going above
+it).
+3. **Add per-device presets in one click:** Toggle **Detect and Copy Connected
+Audio Devices** and click **Save** to copy all active device keywords to your
+clipboard, then paste them into **Custom Device Presets**.
+
+## Quick Problem Solver
+
+| Common Windows Audio Annoyance | Setting That Fixes It |
+| :--- | :--- |
+| Bluetooth earbuds connect at 100% ear-blast volume | **Max Volume Safety Limit (%)** (e.g. `40`) |
+| Media keys or scroll wheels push sensitive IEMs too loud | **Lock Max Volume Ceiling in real time** (`ON`) |
+| Quiet Bluetooth earbuds after disconnecting from phone | **Minimum Volume Safety Limit (%)** (e.g. `15`) |
+| New monitor HDMI / Type-C DAC steals default audio output | **Prevent auto-switching audio output** (`ON`) |
+| Want visual confirmation when presets or locks trigger | **Show Mini-HUD notification pill** (`ON` by default) |
+
+## Features
+- **Instant Ear-Blast Protection:** Automatically sets headphones, speakers,
+Bluetooth headsets, and USB DACs to your preferred safe level on connect or
+device switch.
+- **Min Floor & Live Max Ceiling Lock:** Keep quiet earbuds audible above a
+minimum floor, and optionally enforce an always-on max volume ceiling with
+`IAudioEndpointVolumeCallback` while listening.
+- **Prevent Auto-Switching Audio Output:** Optionally stop Windows from hijacking
+your active playback device whenever an HDMI monitor, Type-C DAC, AUX jack, or
+Bluetooth headset connects, while still letting a temporarily disconnected
+preferred device reconnect cleanly.
+- **Windows-Native Mini-HUD Notification Pill:** A subtle, click-through dark/light
+pill briefly confirms preset changes, ceiling locks, or blocked output switches
+without stealing focus (customizable duration and screen corner).
+- **One-Click Device Detection & Smart Matching:** Scan connected playback
+devices in the background, copy suggested keywords (such as `AirPods`, `Sony`,
+`FiiO`, `DAC`) straight to your clipboard, and match rules automatically.
+- **Zero Idle CPU Usage:** Runs as a lightweight background tool mod driven by
+Windows Core Audio notifications (`IMMNotificationClient`).
+
+![Safe Audio & Headphone Volume Guard overview](https://raw.githubusercontent.com/Dev-StudioCode/Windows-Hardware-Volume-Preset/master/assets/hero-banner.png)
 
 **Note:** Volume presets are also applied when switching the default audio
 output between already-connected devices. The first matching custom rule wins,
 so place more specific rules before general ones.
+
+## More Mods by Dev-StudioCode
+- [Remove Shortcut Arrow Icons](https://windhawk.net/mods/remove-shortcut-arrows)
+- [Edge No Bleed](https://windhawk.net/mods/edge-no-bleed)
+- [Bluetooth Auto Toggle](https://windhawk.net/mods/bluetooth-auto-toggle)
+- [Bluetooth No Sleep](https://windhawk.net/mods/bluetooth-no-sleep)
+- [Virtual Desktop Wallpaper Switch](https://windhawk.net/mods/virtual-desktop-wallpaper-switch)
+- [Voicemeeter Auto Output Select](https://windhawk.net/mods/voicemeeter-auto-output-select)
+- [ZoneShift - Per-App Timezone Spoofer](https://windhawk.net/mods/zoneshift)
 */
 // ==/WindhawkModReadme==
 
