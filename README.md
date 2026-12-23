@@ -38,7 +38,11 @@ Never get blasted by surprise 100% Bluetooth volume, blown-out USB-C DAC levels,
 - **One-Click Device Detection & Smart Keyword Matching:** Scan connected playback endpoints in the background, copy ready-to-paste rule keywords (for example `AirPods`, `Sony`, `FiiO`, `DAC`, `Speakers`) to the clipboard, and match rules by direct substring or filtered tokens.
 - **Auto-Unmute, Startup Enforcement & Zero Idle CPU:** Event-driven Core Audio architecture (`IMMNotificationClient`) with duplicate-event debouncing (`1.5s`), zero polling, and standalone tray app option in [`standalone/`](./standalone).
 
-![Safe Audio & Headphone Volume Guard overview](https://raw.githubusercontent.com/Dev-StudioCode/Windows-Hardware-Volume-Preset/master/assets/hero-banner.png)
+![Actual Mini-HUD notification pills in Dark and Light themes](https://raw.githubusercontent.com/Dev-StudioCode/Windows-Hardware-Volume-Preset/master/assets/hud-preview.png)
+
+*Workflow overview (illustration):*
+
+![Illustration of volume guard workflow](https://raw.githubusercontent.com/Dev-StudioCode/Windows-Hardware-Volume-Preset/master/assets/hero-banner.png)
 
 **Note:** Volume presets are also applied when switching the default audio output between already-connected devices. The first matching custom rule wins, so place more specific rules before general ones.
 
@@ -67,7 +71,7 @@ If you prefer running without Windhawk, a lightweight native Win32 system tray b
 | **Detect and Copy Connected Audio Devices** | `false` | Turn on and click **Save** to silently scan active playback devices and copy their names and suggested keywords to your clipboard (plus log output). Toggle off and save before running again. |
 | **Default Volume (%)** | `30` | Fallback volume (`0-100`) applied on connect when no custom rule matches and **Apply to all devices by default** is enabled. |
 | **Minimum Volume Safety Limit (%)** | `0` | Minimum volume floor (`0-100`) enforced on connect so quiet or Bluetooth devices are boosted to at least this level (keep below Max Volume Safety Limit; `0` disables). |
-| **Max Volume Safety Limit (%)** | `100` | Maximum volume ceiling (`0-100`). Enforced on connect and continuously while listening when **Lock Max Volume Ceiling in real time** is enabled. |
+| **Max Volume Safety Limit (%)** | `100` | Maximum volume ceiling (`0-100`) enforced on connect. Manual changes afterward are only restricted when **Lock Max Volume Ceiling in real time** is enabled. |
 | **Lock Max Volume Ceiling in real time** | `false` | Continuously monitors the active default playback endpoint and blocks volume increases above **Max Volume Safety Limit (%)** via media keys, scroll wheels, or apps. |
 | **Apply to all devices by default** | `true` | If enabled, unmatched devices use Default Volume. If disabled, unmatched devices keep their current volume unless outside `[Minimum, Maximum]`. |
 | **Unmute on connect** | `true` | Automatically unmutes the playback endpoint when adjusting its volume. |
@@ -103,8 +107,8 @@ If you prefer running without Windhawk, a lightweight native Win32 system tray b
 ```
 
 - **Target Process:** `windhawk.exe` (dedicated background tool process; does not inject into `explorer.exe` or media apps)
-- **Windows APIs:** `IMMDeviceEnumerator`, `IMMNotificationClient`, `IAudioEndpointVolume`, `IAudioEndpointVolumeCallback`, `IPropertyStore`, `Dwmapi`, `Gdiplus`
-- **Compiler Flags:** Clang / MinGW-w64 with `-lole32 -lshell32 -luser32 -lgdi32 -ldwmapi -lgdiplus`
+- **Windows APIs:** `IMMDeviceEnumerator`, `IMMNotificationClient`, `IAudioEndpointVolume`, `IAudioEndpointVolumeCallback`, `IPropertyStore`, `Gdiplus`
+- **Compiler Flags:** Clang / MinGW-w64 with `-lole32 -lshell32 -luser32 -lgdi32 -lgdiplus`
 
 ---
 
