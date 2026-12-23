@@ -64,6 +64,10 @@ so place more specific rules before general ones.
   $name: 'Max Volume Safety Limit (%)'
   $description: 'Maximum volume ceiling (0-100) enforced on connect. Takes priority over Minimum Volume if set lower, and does not restrict manual changes afterward.'
 
+- liveCeilingLock: false
+  $name: 'Lock Max Volume Ceiling in real time'
+  $description: 'Continuously enforces Max Volume Safety Limit while listening so media keys or scroll wheels cannot blast sensitive headphones or USB DACs past your limit.'
+
 - applyToAllDevices: true
   $name: 'Apply to all devices by default'
   $description: 'If enabled, devices without an explicit rule use Default Volume. If disabled, unmatched devices keep their current volume unless outside the Minimum/Maximum Safety Limits.'
@@ -133,6 +137,8 @@ enum class AudioEventType {
   DeviceAdded,
   DeviceActivated,
   DefaultChanged,
+  EnforceCeiling,
+  RefreshCeilingMonitor,
 };
 
 struct AudioEvent {
@@ -192,6 +198,7 @@ static BOOL g_applyToAllDevices = TRUE;
 static BOOL g_autoUnmute = TRUE;
 static BOOL g_applyOnStartup = TRUE;
 static BOOL g_preventOutputAutoSwitch = FALSE;
+static BOOL g_liveCeilingLock = FALSE;
 static BOOL g_showHudToast = TRUE;
 static int g_hudDurationMs = 1500;
 static HudCorner g_hudCorner = HudCorner::BottomRight;
@@ -214,9 +221,22 @@ static ULONGLONG g_lastBlockedHudTick = 0;
 // Tracked default playback endpoints and recent device connection state (worker thread only)
 static constexpr ULONGLONG kAutoSwitchWindowMs = 5000;
 static constexpr ULONGLONG kSelfRevertWindowMs = 2000;
+static const GUID kModVolumeContextGuid = {
+    0x7b93f842,
+    0x3c11,
+    0x4d8b,
+    {0x92, 0x1a, 0x5f, 0x8e, 0x04, 0x77, 0xc3, 0x19}};
 static std::wstring g_trackedDefaultIds[3];
+static std::wstring g_preferredDisconnectedIds[3];
 static std::unordered_map<std::wstring, ULONGLONG> g_recentActivatedTicks;
 static ULONGLONG g_selfRevertTicks[3] = {0, 0, 0};
+static ULONGLONG g_lastCeilingHudTick = 0;
+
+// Live ceiling monitor COM objects (exclusively owned by AudioMonitorThread)
+class VolumeCeilingCallback;
+static IAudioEndpointVolume *g_pMonitoredEndpointVolume = NULL;
+static VolumeCeilingCallback *g_pVolumeCallback = NULL;
+static std::wstring g_monitoredDeviceId;
 
 // Queue and event handles for offloading notification work to the worker thread
 static HANDLE g_hWorkEvent = NULL;
@@ -228,14 +248,6 @@ static HANDLE g_hWorkerThread = NULL;
 static HANDLE g_hExportThread = NULL;
 static HANDLE g_hStopEvent = NULL;
 static IMMDeviceEnumerator *g_pEnumerator = NULL;
-
-static int ClampInt(int value, int minVal, int maxVal) {
-  if (value < minVal)
-    return minVal;
-  if (value > maxVal)
-    return maxVal;
-  return value;
-}
 
 static std::wstring ToLower(const std::wstring &str) {
   std::wstring result = str;
@@ -581,7 +593,7 @@ static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
       }
       state->hBitmap =
           RenderHudPillBitmap(*payload, &state->bmpSize, &state->dstPos);
-      state->holdMs = ClampInt(payload->durationMs, 500, 5000);
+      state->holdMs = std::clamp(payload->durationMs, 500, 5000);
       if (state->hBitmap) {
         state->phase = 1;
         state->phaseStartTick = GetTickCount64();
@@ -609,7 +621,7 @@ static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
         state->phase = 2;
         state->phaseStartTick = GetTickCount64();
       } else {
-        BYTE a = (BYTE)ClampInt((int)(elapsed * 255 / 150), 25, 255);
+        BYTE a = (BYTE)std::clamp((int)(elapsed * 255 / 150), 25, 255);
         ApplyHudFrame(hwnd, state, a);
       }
     } else if (state->phase == 2) {
@@ -624,7 +636,7 @@ static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
         ShowWindow(hwnd, SW_HIDE);
         state->phase = 0;
       } else {
-        BYTE a = (BYTE)ClampInt(255 - (int)(elapsed * 255 / 250), 0, 255);
+        BYTE a = (BYTE)std::clamp(255 - (int)(elapsed * 255 / 250), 0, 255);
         ApplyHudFrame(hwnd, state, a);
       }
     }
@@ -924,6 +936,13 @@ static DWORD WINAPI ExportDevicesThread(LPVOID /*lpParam*/) {
   return copied ? 0 : 1;
 }
 
+static void QueueAudioEvent(AudioEventType type, LPCWSTR deviceId, ERole role) {
+  AcquireSRWLockExclusive(&g_queueLock);
+  g_pendingEvents.push_back({type, deviceId ? deviceId : L"", role});
+  ReleaseSRWLockExclusive(&g_queueLock);
+  SetEvent(g_hWorkEvent);
+}
+
 static BOOL s_prevDetectSetting = FALSE;
 
 static void LoadSettings(bool settingsChanged) {
@@ -943,9 +962,9 @@ static void LoadSettings(bool settingsChanged) {
 
   AcquireSRWLockExclusive(&g_lock);
 
-  g_defaultVolume = ClampInt(Wh_GetIntSetting(L"defaultVolume"), 0, 100);
-  g_minVolumeLimit = ClampInt(Wh_GetIntSetting(L"minVolumeLimit"), 0, 100);
-  g_maxVolumeLimit = ClampInt(Wh_GetIntSetting(L"maxVolumeLimit"), 0, 100);
+  g_defaultVolume = std::clamp(Wh_GetIntSetting(L"defaultVolume"), 0, 100);
+  g_minVolumeLimit = std::clamp(Wh_GetIntSetting(L"minVolumeLimit"), 0, 100);
+  g_maxVolumeLimit = std::clamp(Wh_GetIntSetting(L"maxVolumeLimit"), 0, 100);
   bool minClampedToMax = false;
   if (g_minVolumeLimit > g_maxVolumeLimit) {
     g_minVolumeLimit = g_maxVolumeLimit;
@@ -956,8 +975,9 @@ static void LoadSettings(bool settingsChanged) {
   g_autoUnmute = Wh_GetIntSetting(L"autoUnmute");
   g_applyOnStartup = Wh_GetIntSetting(L"applyOnStartup");
   g_preventOutputAutoSwitch = Wh_GetIntSetting(L"preventOutputAutoSwitch");
+  g_liveCeilingLock = Wh_GetIntSetting(L"liveCeilingLock");
   g_showHudToast = Wh_GetIntSetting(L"showHudToast");
-  g_hudDurationMs = ClampInt(Wh_GetIntSetting(L"hudDurationMs"), 500, 5000);
+  g_hudDurationMs = std::clamp(Wh_GetIntSetting(L"hudDurationMs"), 500, 5000);
 
   WindhawkUtils::StringSetting hudCornerSetting =
       WindhawkUtils::StringSetting::make(L"hudCorner");
@@ -979,7 +999,7 @@ static void LoadSettings(bool settingsChanged) {
       continue;
     }
 
-    int ruleVol = ClampInt(Wh_GetIntSetting(L"deviceRules[%d].volume", i), 0, 100);
+    int ruleVol = std::clamp(Wh_GetIntSetting(L"deviceRules[%d].volume", i), 0, 100);
 
     DeviceRule rule;
     rule.originalName = ruleName.get();
@@ -995,6 +1015,7 @@ static void LoadSettings(bool settingsChanged) {
   BOOL applyAll = g_applyToAllDevices;
   BOOL applyStartup = g_applyOnStartup;
   BOOL preventSwitch = g_preventOutputAutoSwitch;
+  BOOL liveCeiling = g_liveCeilingLock;
   size_t rulesCount = g_rules.size();
 
   ReleaseSRWLockExclusive(&g_lock);
@@ -1005,26 +1026,14 @@ static void LoadSettings(bool settingsChanged) {
            minLimit);
   }
   Wh_Log(L"Settings loaded. Default Vol: %d%%, Min Limit: %d%%, Max Limit: %d%%, "
-         L"Apply All: %d, Startup: %d, Prevent Switch: %d, Rules count: %zu",
+         L"Apply All: %d, Startup: %d, Prevent Switch: %d, Live Ceiling: %d, "
+         L"Rules count: %zu",
          defVol, minLimit, maxLimit, applyAll, applyStartup, preventSwitch,
-         rulesCount);
-}
+         liveCeiling, rulesCount);
 
-static void QueueAudioEvent(AudioEventType type, LPCWSTR deviceId, ERole role) {
-  AcquireSRWLockExclusive(&g_queueLock);
-  g_pendingEvents.push_back({type, deviceId ? deviceId : L"", role});
-  ReleaseSRWLockExclusive(&g_queueLock);
-  SetEvent(g_hWorkEvent);
-}
-
-static int ClampVolumeToLimits(int volume, int minLimit, int maxLimit) {
-  if (volume < minLimit) {
-    volume = minLimit;
+  if (settingsChanged && g_hWorkEvent) {
+    QueueAudioEvent(AudioEventType::RefreshCeilingMonitor, NULL, eMultimedia);
   }
-  if (volume > maxLimit) {
-    volume = maxLimit;
-  }
-  return volume;
 }
 
 static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId) {
@@ -1146,7 +1155,7 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId) {
     int beforeVol = -1;
     float fBefore = 0.0f;
     if (SUCCEEDED(pEndpointVolume->GetMasterVolumeLevelScalar(&fBefore))) {
-      beforeVol = ClampInt((int)(fBefore * 100.0f + 0.5f), 0, 100);
+      beforeVol = std::clamp((int)(fBefore * 100.0f + 0.5f), 0, 100);
     }
 
     int finalTarget = -1;
@@ -1164,7 +1173,7 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId) {
                finalTarget);
       }
 
-      int clampedTarget = ClampVolumeToLimits(finalTarget, minLimit, maxLimit);
+      int clampedTarget = std::clamp(finalTarget, minLimit, maxLimit);
       if (clampedTarget != finalTarget) {
         Wh_Log(L"  -> Clamped target volume %d%% to safety limits [%d%%, %d%%] -> %d%%",
                finalTarget, minLimit, maxLimit, clampedTarget);
@@ -1174,7 +1183,7 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId) {
       shouldApply = true;
     } else if (beforeVol >= 0) {
       // No rule matched and applyToAllDevices is disabled: enforce Min/Max range only
-      int clampedCurrent = ClampVolumeToLimits(beforeVol, minLimit, maxLimit);
+      int clampedCurrent = std::clamp(beforeVol, minLimit, maxLimit);
       if (clampedCurrent != beforeVol) {
         finalTarget = clampedCurrent;
         shouldApply = true;
@@ -1191,7 +1200,8 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId) {
 
     if (shouldApply && finalTarget >= 0) {
       float scalar = (float)finalTarget / 100.0f;
-      hr = pEndpointVolume->SetMasterVolumeLevelScalar(scalar, NULL);
+      hr = pEndpointVolume->SetMasterVolumeLevelScalar(scalar,
+                                                       &kModVolumeContextGuid);
       if (SUCCEEDED(hr)) {
         Wh_Log(L"  -> Volume successfully applied: %d%% on \"%s\"",
                finalTarget, szFriendlyName);
@@ -1218,7 +1228,7 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId) {
       }
 
       if (doUnmute) {
-        pEndpointVolume->SetMute(FALSE, NULL);
+        pEndpointVolume->SetMute(FALSE, &kModVolumeContextGuid);
       }
     }
 
@@ -1306,6 +1316,65 @@ public:
 
 static AudioNotificationClient *g_pClient = NULL;
 
+class VolumeCeilingCallback : public IAudioEndpointVolumeCallback {
+  LONG m_cRef;
+
+public:
+  VolumeCeilingCallback() : m_cRef(1) {}
+  virtual ~VolumeCeilingCallback() {}
+
+  STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override {
+    if (!ppv)
+      return E_POINTER;
+    if (riid == __uuidof(IUnknown)) {
+      *ppv = static_cast<IUnknown *>(this);
+    } else if (riid == __uuidof(IAudioEndpointVolumeCallback)) {
+      *ppv = static_cast<IAudioEndpointVolumeCallback *>(this);
+    } else {
+      *ppv = nullptr;
+      return E_NOINTERFACE;
+    }
+    AddRef();
+    return S_OK;
+  }
+
+  STDMETHODIMP_(ULONG) AddRef() override {
+    return InterlockedIncrement(&m_cRef);
+  }
+
+  STDMETHODIMP_(ULONG) Release() override {
+    ULONG ulRef = InterlockedDecrement(&m_cRef);
+    if (ulRef == 0) {
+      delete this;
+    }
+    return ulRef;
+  }
+
+  STDMETHODIMP OnNotify(PAUDIO_VOLUME_NOTIFICATION_DATA pNotify) override {
+    if (!pNotify) {
+      return S_OK;
+    }
+    if (IsEqualGUID(pNotify->guidEventContext, kModVolumeContextGuid)) {
+      return S_OK;
+    }
+
+    AcquireSRWLockShared(&g_lock);
+    BOOL liveLock = g_liveCeilingLock;
+    int maxLimit = g_maxVolumeLimit;
+    ReleaseSRWLockShared(&g_lock);
+
+    if (!liveLock || maxLimit >= 100) {
+      return S_OK;
+    }
+
+    float maxScalar = (float)maxLimit / 100.0f;
+    if (pNotify->fMasterVolume > maxScalar + 0.005f) {
+      QueueAudioEvent(AudioEventType::EnforceCeiling, NULL, eMultimedia);
+    }
+    return S_OK;
+  }
+};
+
 static void PruneRecentActivations(ULONGLONG now) {
   for (auto it = g_recentActivatedTicks.begin();
        it != g_recentActivatedTicks.end();) {
@@ -1370,6 +1439,7 @@ static bool SetDefaultAudioEndpoint(LPCWSTR deviceId, ERole role) {
 static void InitTrackedDefaults() {
   for (int r = 0; r < 3; r++) {
     g_trackedDefaultIds[r].clear();
+    g_preferredDisconnectedIds[r].clear();
     g_selfRevertTicks[r] = 0;
     if (!g_pEnumerator) {
       continue;
@@ -1415,6 +1485,109 @@ static std::wstring GetDeviceFriendlyName(LPCWSTR deviceId) {
   return name;
 }
 
+static void DetachCeilingMonitor() {
+  if (g_pMonitoredEndpointVolume) {
+    if (g_pVolumeCallback) {
+      g_pMonitoredEndpointVolume->UnregisterControlChangeNotify(g_pVolumeCallback);
+    }
+    g_pMonitoredEndpointVolume->Release();
+    g_pMonitoredEndpointVolume = NULL;
+  }
+  g_monitoredDeviceId.clear();
+}
+
+static void EnforceCeilingOnMonitoredDevice() {
+  AcquireSRWLockShared(&g_lock);
+  BOOL liveLock = g_liveCeilingLock;
+  int maxLimit = g_maxVolumeLimit;
+  ReleaseSRWLockShared(&g_lock);
+
+  if (!liveLock || maxLimit >= 100 || !g_pMonitoredEndpointVolume) {
+    return;
+  }
+
+  float fCur = 0.0f;
+  if (FAILED(g_pMonitoredEndpointVolume->GetMasterVolumeLevelScalar(&fCur))) {
+    return;
+  }
+
+  float maxScalar = (float)maxLimit / 100.0f;
+  if (fCur > maxScalar + 0.005f) {
+    int prevPct = std::clamp((int)(fCur * 100.0f + 0.5f), 0, 100);
+    HRESULT hr = g_pMonitoredEndpointVolume->SetMasterVolumeLevelScalar(
+        maxScalar, &kModVolumeContextGuid);
+    if (SUCCEEDED(hr)) {
+      Wh_Log(L"  -> Live ceiling lock clamped volume %d%% -> %d%%", prevPct,
+             maxLimit);
+      ULONGLONG now = GetTickCount64();
+      if (g_lastCeilingHudTick == 0 || (now - g_lastCeilingHudTick) >= 1500) {
+        g_lastCeilingHudTick = now;
+        std::wstring devName = GetDeviceFriendlyName(g_monitoredDeviceId.c_str());
+        ShowHudNotification(
+            devName, L"Max ceiling locked at " + std::to_wstring(maxLimit) + L"%",
+            HudAccent::LimitAmber);
+      }
+    }
+  }
+}
+
+static void AttachCeilingMonitor() {
+  AcquireSRWLockShared(&g_lock);
+  BOOL liveLock = g_liveCeilingLock;
+  int maxLimit = g_maxVolumeLimit;
+  ReleaseSRWLockShared(&g_lock);
+
+  if (!liveLock || maxLimit >= 100 || !g_pEnumerator) {
+    DetachCeilingMonitor();
+    return;
+  }
+
+  IMMDevice *pDefaultDevice = NULL;
+  if (FAILED(g_pEnumerator->GetDefaultAudioEndpoint(eRender, eMultimedia,
+                                                    &pDefaultDevice)) ||
+      !pDefaultDevice) {
+    DetachCeilingMonitor();
+    return;
+  }
+
+  LPWSTR pwstrId = NULL;
+  HRESULT hrId = pDefaultDevice->GetId(&pwstrId);
+  if (FAILED(hrId) || !pwstrId) {
+    pDefaultDevice->Release();
+    DetachCeilingMonitor();
+    return;
+  }
+
+  if (g_pMonitoredEndpointVolume && g_monitoredDeviceId == pwstrId) {
+    CoTaskMemFree(pwstrId);
+    pDefaultDevice->Release();
+    EnforceCeilingOnMonitoredDevice();
+    return;
+  }
+
+  DetachCeilingMonitor();
+
+  IAudioEndpointVolume *pEndpointVol = NULL;
+  HRESULT hrAct = pDefaultDevice->Activate(__uuidof(IAudioEndpointVolume),
+                                           CLSCTX_ALL, NULL,
+                                           (void **)&pEndpointVol);
+  if (SUCCEEDED(hrAct) && pEndpointVol) {
+    if (!g_pVolumeCallback) {
+      g_pVolumeCallback = new VolumeCeilingCallback();
+    }
+    if (SUCCEEDED(pEndpointVol->RegisterControlChangeNotify(g_pVolumeCallback))) {
+      g_pMonitoredEndpointVolume = pEndpointVol;
+      g_monitoredDeviceId = pwstrId;
+    } else {
+      pEndpointVol->Release();
+    }
+  }
+
+  CoTaskMemFree(pwstrId);
+  pDefaultDevice->Release();
+  EnforceCeilingOnMonitoredDevice();
+}
+
 static void HandleDefaultChanged(const AudioEvent &ev) {
   int roleIdx = (int)ev.role;
   if (roleIdx < 0 || roleIdx >= 3) {
@@ -1424,6 +1597,10 @@ static void HandleDefaultChanged(const AudioEvent &ev) {
 
   if (ev.deviceId.empty()) {
     g_trackedDefaultIds[roleIdx].clear();
+    g_preferredDisconnectedIds[roleIdx].clear();
+    if (ev.role == eMultimedia) {
+      DetachCeilingMonitor();
+    }
     return;
   }
 
@@ -1437,6 +1614,9 @@ static void HandleDefaultChanged(const AudioEvent &ev) {
       return;
     }
     ApplyVolumeToDevice(ev.deviceId.c_str());
+    if (ev.role == eMultimedia) {
+      AttachCeilingMonitor();
+    }
     return;
   }
 
@@ -1453,25 +1633,35 @@ static void HandleDefaultChanged(const AudioEvent &ev) {
          (now - it->second) <= kAutoSwitchWindowMs);
 
     const std::wstring &prevId = g_trackedDefaultIds[roleIdx];
-    if (isRecentConnect && !prevId.empty() && IsEndpointActive(prevId.c_str())) {
-      if (SetDefaultAudioEndpoint(prevId.c_str(), ev.role)) {
-        g_selfRevertTicks[roleIdx] = now;
-        Wh_Log(L"  -> Prevented auto-switch for role=%d: restored previous default \"%s\"",
-               roleIdx, prevId.c_str());
-        if (g_lastBlockedHudTick == 0 || (now - g_lastBlockedHudTick) >= 1500) {
-          g_lastBlockedHudTick = now;
-          std::wstring devName = GetDeviceFriendlyName(ev.deviceId.c_str());
-          ShowHudNotification(L"Kept Current Output",
-                              L"Blocked switch to " + devName,
-                              HudAccent::LockGreen);
+    if (isRecentConnect && !prevId.empty()) {
+      if (ev.deviceId == g_preferredDisconnectedIds[roleIdx]) {
+        g_preferredDisconnectedIds[roleIdx].clear();
+      } else if (IsEndpointActive(prevId.c_str())) {
+        if (SetDefaultAudioEndpoint(prevId.c_str(), ev.role)) {
+          g_selfRevertTicks[roleIdx] = now;
+          Wh_Log(L"  -> Prevented auto-switch for role=%d: restored previous default \"%s\"",
+                 roleIdx, prevId.c_str());
+          if (g_lastBlockedHudTick == 0 ||
+              (now - g_lastBlockedHudTick) >= 1500) {
+            g_lastBlockedHudTick = now;
+            std::wstring devName = GetDeviceFriendlyName(ev.deviceId.c_str());
+            ShowHudNotification(L"Kept Current Output",
+                                L"Blocked switch to " + devName,
+                                HudAccent::LockGreen);
+          }
+          return;
         }
-        return;
+      } else {
+        g_preferredDisconnectedIds[roleIdx] = prevId;
       }
     }
   }
 
   g_trackedDefaultIds[roleIdx] = ev.deviceId;
   ApplyVolumeToDevice(ev.deviceId.c_str());
+  if (ev.role == eMultimedia) {
+    AttachCeilingMonitor();
+  }
 }
 
 static void ApplyToCurrentDefaultDevice() {
@@ -1574,6 +1764,7 @@ static DWORD WINAPI AudioMonitorThread(LPVOID /*lpParam*/) {
       if (applyStartup) {
         ApplyToCurrentDefaultDevice();
       }
+      AttachCeilingMonitor();
 
       // Process queued audio events until mod uninitialization is requested
       HANDLE handles[] = {g_hStopEvent, g_hWorkEvent};
@@ -1591,22 +1782,34 @@ static DWORD WINAPI AudioMonitorThread(LPVOID /*lpParam*/) {
           switch (ev.type) {
           case AudioEventType::DeviceAdded:
             if (!ev.deviceId.empty()) {
-              g_recentActivatedTicks[ev.deviceId] = GetTickCount64();
+              g_recentActivatedTicks[ev.deviceId] = now;
             }
             break;
           case AudioEventType::DeviceActivated:
             if (!ev.deviceId.empty()) {
-              g_recentActivatedTicks[ev.deviceId] = GetTickCount64();
+              g_recentActivatedTicks[ev.deviceId] = now;
               ApplyVolumeToDevice(ev.deviceId.c_str());
+              EnforceCeilingOnMonitoredDevice();
             }
             break;
           case AudioEventType::DefaultChanged:
             HandleDefaultChanged(ev);
             break;
+          case AudioEventType::EnforceCeiling:
+            EnforceCeilingOnMonitoredDevice();
+            break;
+          case AudioEventType::RefreshCeilingMonitor:
+            AttachCeilingMonitor();
+            break;
           }
         }
       }
 
+      DetachCeilingMonitor();
+      if (g_pVolumeCallback) {
+        g_pVolumeCallback->Release();
+        g_pVolumeCallback = NULL;
+      }
       g_pEnumerator->UnregisterEndpointNotificationCallback(g_pClient);
     } else {
       Wh_Log(L"RegisterEndpointNotificationCallback failed: 0x%08X", hr);
