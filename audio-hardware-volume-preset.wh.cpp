@@ -196,14 +196,17 @@ struct IPolicyConfig : public IUnknown {
 };
 
 enum class HudAccent {
-  PresetBlue,
+  ConnectedGreen,
+  DisconnectedRed,
   LimitAmber,
-  LockGreen,
+  SwitchGuardBlue,
 };
 
 struct HudToastPayload {
   std::wstring title;
   std::wstring subtitle;
+  std::wstring badgeText;
+  int volumePercent;
   HudAccent accent;
   int durationMs;
 };
@@ -478,8 +481,8 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
     dpi = 96;
   }
 
-  int width = MulDiv(340, dpi, 96);
-  int height = MulDiv(68, dpi, 96);
+  int width = MulDiv(364, dpi, 96);
+  int height = MulDiv(74, dpi, 96);
 
   *outSize = {width, height};
   *outPos = ComputeHudBottomRightPos(width, height, dpi);
@@ -515,29 +518,51 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
     g.Clear(Gdiplus::Color(0, 0, 0, 0));
 
     bool light = IsWindowsLightTheme();
-    Gdiplus::Color bgColor = light ? Gdiplus::Color(246, 249, 251, 255)
-                                   : Gdiplus::Color(244, 24, 29, 39);
-    Gdiplus::Color borderColor = light ? Gdiplus::Color(64, 0, 0, 0)
-                                       : Gdiplus::Color(72, 255, 255, 255);
-    Gdiplus::Color titleColor = light ? Gdiplus::Color(255, 22, 26, 34)
+    Gdiplus::Color bgColor = light ? Gdiplus::Color(248, 250, 252, 255)
+                                   : Gdiplus::Color(246, 22, 26, 35);
+    Gdiplus::Color borderColor = light ? Gdiplus::Color(58, 0, 0, 0)
+                                       : Gdiplus::Color(68, 255, 255, 255);
+    Gdiplus::Color titleColor = light ? Gdiplus::Color(255, 20, 24, 33)
                                       : Gdiplus::Color(255, 245, 248, 252);
-    Gdiplus::Color subColor = light ? Gdiplus::Color(255, 88, 99, 117)
-                                    : Gdiplus::Color(255, 168, 180, 199);
+    Gdiplus::Color subColor = light ? Gdiplus::Color(255, 84, 96, 114)
+                                    : Gdiplus::Color(255, 162, 175, 196);
 
     Gdiplus::Color accentColor;
+    Gdiplus::Color badgeBgColor;
+    Gdiplus::Color badgeBorderColor;
     switch (payload.accent) {
+    case HudAccent::DisconnectedRed:
+      accentColor = light ? Gdiplus::Color(255, 196, 43, 28)
+                          : Gdiplus::Color(255, 248, 81, 73);
+      badgeBgColor = light ? Gdiplus::Color(28, 196, 43, 28)
+                           : Gdiplus::Color(36, 248, 81, 73);
+      badgeBorderColor = light ? Gdiplus::Color(86, 196, 43, 28)
+                               : Gdiplus::Color(96, 248, 81, 73);
+      break;
     case HudAccent::LimitAmber:
       accentColor = light ? Gdiplus::Color(255, 198, 125, 0)
                           : Gdiplus::Color(255, 255, 185, 0);
+      badgeBgColor = light ? Gdiplus::Color(30, 198, 125, 0)
+                           : Gdiplus::Color(36, 255, 185, 0);
+      badgeBorderColor = light ? Gdiplus::Color(90, 198, 125, 0)
+                               : Gdiplus::Color(96, 255, 185, 0);
       break;
-    case HudAccent::LockGreen:
-      accentColor = light ? Gdiplus::Color(255, 16, 124, 16)
-                          : Gdiplus::Color(255, 86, 211, 100);
-      break;
-    case HudAccent::PresetBlue:
-    default:
+    case HudAccent::SwitchGuardBlue:
       accentColor = light ? Gdiplus::Color(255, 0, 120, 212)
                           : Gdiplus::Color(255, 76, 194, 255);
+      badgeBgColor = light ? Gdiplus::Color(26, 0, 120, 212)
+                           : Gdiplus::Color(34, 76, 194, 255);
+      badgeBorderColor = light ? Gdiplus::Color(84, 0, 120, 212)
+                               : Gdiplus::Color(92, 76, 194, 255);
+      break;
+    case HudAccent::ConnectedGreen:
+    default:
+      accentColor = light ? Gdiplus::Color(255, 16, 124, 16)
+                          : Gdiplus::Color(255, 63, 185, 80);
+      badgeBgColor = light ? Gdiplus::Color(28, 16, 124, 16)
+                           : Gdiplus::Color(36, 63, 185, 80);
+      badgeBorderColor = light ? Gdiplus::Color(86, 16, 124, 16)
+                               : Gdiplus::Color(96, 63, 185, 80);
       break;
     }
 
@@ -553,22 +578,80 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
     g.DrawPath(&borderPen, &cardPath);
 
     // Accent bar on left edge
-    Gdiplus::REAL barX = (Gdiplus::REAL)MulDiv(10, dpi, 96);
-    Gdiplus::REAL barY = (Gdiplus::REAL)MulDiv(13, dpi, 96);
+    Gdiplus::REAL barX = (Gdiplus::REAL)MulDiv(11, dpi, 96);
+    Gdiplus::REAL barY = (Gdiplus::REAL)MulDiv(14, dpi, 96);
     Gdiplus::REAL barW = (Gdiplus::REAL)MulDiv(4, dpi, 96);
-    Gdiplus::REAL barH = (Gdiplus::REAL)(height - MulDiv(26, dpi, 96));
+    Gdiplus::REAL barH = (Gdiplus::REAL)(height - MulDiv(28, dpi, 96));
     Gdiplus::GraphicsPath barPath;
     AddRoundedRectPath(barPath, barX, barY, barW, barH, barW / 2.0f);
     Gdiplus::SolidBrush accentBrush(accentColor);
     g.FillPath(&accentBrush, &barPath);
 
-    Gdiplus::REAL textX = (Gdiplus::REAL)MulDiv(24, dpi, 96);
-    Gdiplus::REAL textW = (Gdiplus::REAL)(width - MulDiv(36, dpi, 96));
+    // Right-side prominent volume % / status hero badge
+    Gdiplus::REAL badgeW = (Gdiplus::REAL)MulDiv(84, dpi, 96);
+    Gdiplus::REAL badgeH = (Gdiplus::REAL)MulDiv(50, dpi, 96);
+    Gdiplus::REAL badgeX = (Gdiplus::REAL)(width - MulDiv(12, dpi, 96)) - badgeW;
+    Gdiplus::REAL badgeY = (Gdiplus::REAL)(height - badgeH) / 2.0f;
+    Gdiplus::REAL badgeRadius = (Gdiplus::REAL)MulDiv(9, dpi, 96);
+
+    Gdiplus::GraphicsPath badgePath;
+    AddRoundedRectPath(badgePath, badgeX, badgeY, badgeW, badgeH, badgeRadius);
+    Gdiplus::SolidBrush badgeBgBrush(badgeBgColor);
+    g.FillPath(&badgeBgBrush, &badgePath);
+    Gdiplus::Pen badgeBorderPen(badgeBorderColor, 1.0f);
+    g.DrawPath(&badgeBorderPen, &badgePath);
 
     Gdiplus::FontFamily fontFamily(L"Segoe UI");
-    Gdiplus::Font titlePtFont(&fontFamily, (Gdiplus::REAL)dpi * 10.5f / 72.0f,
+    Gdiplus::StringFormat badgeFmt;
+    badgeFmt.SetAlignment(Gdiplus::StringAlignmentCenter);
+    badgeFmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+    badgeFmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+    if (payload.volumePercent >= 0) {
+      int pct = std::clamp(payload.volumePercent, 0, 100);
+      Gdiplus::Font pctFont(&fontFamily, (Gdiplus::REAL)dpi * 14.5f / 72.0f,
+                            Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+      Gdiplus::SolidBrush pctBrush(titleColor);
+      Gdiplus::RectF pctRect(badgeX, badgeY + (Gdiplus::REAL)MulDiv(4, dpi, 96),
+                             badgeW, (Gdiplus::REAL)MulDiv(28, dpi, 96));
+      g.DrawString(payload.badgeText.c_str(), -1, &pctFont, pctRect, &badgeFmt,
+                   &pctBrush);
+
+      // Micro level bar inside the volume badge
+      Gdiplus::REAL meterX = badgeX + (Gdiplus::REAL)MulDiv(10, dpi, 96);
+      Gdiplus::REAL meterY = badgeY + badgeH - (Gdiplus::REAL)MulDiv(11, dpi, 96);
+      Gdiplus::REAL meterW = badgeW - (Gdiplus::REAL)MulDiv(20, dpi, 96);
+      Gdiplus::REAL meterH = (Gdiplus::REAL)MulDiv(4, dpi, 96);
+      Gdiplus::GraphicsPath trackPath;
+      AddRoundedRectPath(trackPath, meterX, meterY, meterW, meterH,
+                         meterH / 2.0f);
+      Gdiplus::SolidBrush trackBrush(light ? Gdiplus::Color(42, 0, 0, 0)
+                                           : Gdiplus::Color(46, 255, 255, 255));
+      g.FillPath(&trackBrush, &trackPath);
+
+      if (pct > 0) {
+        Gdiplus::REAL fillW =
+            std::max<Gdiplus::REAL>(meterH, meterW * ((Gdiplus::REAL)pct / 100.0f));
+        Gdiplus::GraphicsPath fillPath;
+        AddRoundedRectPath(fillPath, meterX, meterY, fillW, meterH,
+                           meterH / 2.0f);
+        g.FillPath(&accentBrush, &fillPath);
+      }
+    } else {
+      Gdiplus::Font statusFont(&fontFamily, (Gdiplus::REAL)dpi * 11.0f / 72.0f,
+                               Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+      Gdiplus::RectF statusRect(badgeX, badgeY, badgeW, badgeH);
+      g.DrawString(payload.badgeText.c_str(), -1, &statusFont, statusRect,
+                   &badgeFmt, &accentBrush);
+    }
+
+    // Left text stack
+    Gdiplus::REAL textX = (Gdiplus::REAL)MulDiv(25, dpi, 96);
+    Gdiplus::REAL textW = badgeX - textX - (Gdiplus::REAL)MulDiv(10, dpi, 96);
+
+    Gdiplus::Font titlePtFont(&fontFamily, (Gdiplus::REAL)dpi * 10.2f / 72.0f,
                               Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    Gdiplus::Font subPtFont(&fontFamily, (Gdiplus::REAL)dpi * 9.2f / 72.0f,
+    Gdiplus::Font subPtFont(&fontFamily, (Gdiplus::REAL)dpi * 8.8f / 72.0f,
                             Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
 
     Gdiplus::StringFormat fmt;
@@ -578,9 +661,9 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
     Gdiplus::SolidBrush titleBrush(titleColor);
     Gdiplus::SolidBrush subBrush(subColor);
 
-    Gdiplus::RectF titleRect(textX, (Gdiplus::REAL)MulDiv(12, dpi, 96), textW,
+    Gdiplus::RectF titleRect(textX, (Gdiplus::REAL)MulDiv(14, dpi, 96), textW,
                              (Gdiplus::REAL)MulDiv(22, dpi, 96));
-    Gdiplus::RectF subRect(textX, (Gdiplus::REAL)MulDiv(36, dpi, 96), textW,
+    Gdiplus::RectF subRect(textX, (Gdiplus::REAL)MulDiv(39, dpi, 96), textW,
                            (Gdiplus::REAL)MulDiv(20, dpi, 96));
 
     g.DrawString(payload.title.c_str(), -1, &titlePtFont, titleRect, &fmt,
@@ -806,6 +889,8 @@ static void StopHudThread() {
 
 static void ShowHudNotification(const std::wstring &title,
                                 const std::wstring &subtitle,
+                                const std::wstring &badgeText,
+                                int volumePercent,
                                 HudAccent accent) {
   AcquireSRWLockShared(&g_lock);
   BOOL enabled = g_showHudToast;
@@ -824,8 +909,8 @@ static void ShowHudNotification(const std::wstring &title,
     return;
   }
 
-  HudToastPayload *payload =
-      new HudToastPayload{title, subtitle, accent, durationMs};
+  HudToastPayload *payload = new HudToastPayload{
+      title, subtitle, badgeText, volumePercent, accent, durationMs};
   if (!PostMessageW(hwnd, WM_APP_SHOW_HUD, 0, (LPARAM)payload)) {
     delete payload;
   }
@@ -977,8 +1062,8 @@ static DWORD WINAPI ExportDevicesThread(LPVOID /*lpParam*/) {
     Wh_Log(L"ExportDevicesThread: Successfully copied %u device(s) to clipboard.", count);
     ShowHudNotification(
         L"Audio Devices Copied",
-        L"Copied " + std::to_wstring(count) + L" device rule(s) to clipboard",
-        HudAccent::PresetBlue);
+        L"Copied " + std::to_wstring(count) + L" rule keyword(s) to clipboard",
+        std::to_wstring(count) + L" DEV", -1, HudAccent::SwitchGuardBlue);
   } else if (!clipboardOpened) {
     Wh_Log(L"ExportDevicesThread: Failed to open clipboard (error=%lu). See detected device list logged above.",
            clipErr);
@@ -1258,23 +1343,27 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId) {
                finalTarget, szFriendlyName);
 
         std::wstring hudSub;
-        HudAccent accent = HudAccent::PresetBlue;
-        std::wstring prefix = L"Preset \u00B7 ";
+        HudAccent accent = HudAccent::ConnectedGreen;
+        std::wstring badge = std::to_wstring(finalTarget) + L"%";
         if (hitMaxCeiling) {
-          prefix = L"Max limit \u00B7 ";
           accent = HudAccent::LimitAmber;
+          hudSub = (beforeVol >= 0 && beforeVol != finalTarget)
+                       ? (L"Max limit \u00B7 Clamped from " +
+                          std::to_wstring(beforeVol) + L"%")
+                       : L"Max limit enforced";
         } else if (hitMinFloor) {
-          prefix = L"Min floor \u00B7 ";
-        }
-        if (beforeVol >= 0 && beforeVol != finalTarget) {
-          hudSub = prefix + std::to_wstring(beforeVol) + L"% -> " +
-                   std::to_wstring(finalTarget) + L"%";
+          accent = HudAccent::LimitAmber;
+          hudSub = (beforeVol >= 0 && beforeVol != finalTarget)
+                       ? (L"Min floor \u00B7 Boosted from " +
+                          std::to_wstring(beforeVol) + L"%")
+                       : L"Min floor enforced";
+        } else if (beforeVol >= 0 && beforeVol != finalTarget) {
+          hudSub = L"Connected \u00B7 Preset from " +
+                   std::to_wstring(beforeVol) + L"%";
         } else {
-          hudSub = prefix + std::to_wstring(finalTarget) + L"%";
+          hudSub = L"Connected \u00B7 Preset active";
         }
-        if (beforeVol != finalTarget || ruleTarget >= 0) {
-          ShowHudNotification(szFriendlyName, hudSub, accent);
-        }
+        ShowHudNotification(szFriendlyName, hudSub, badge, finalTarget, accent);
       } else {
         Wh_Log(L"  -> Failed to set volume on \"%s\" (hr=0x%08X)",
                szFriendlyName, hr);
@@ -1577,8 +1666,9 @@ static void EnforceCeilingOnMonitoredDevice() {
         g_lastCeilingHudTick = now;
         std::wstring devName = GetDeviceFriendlyName(g_monitoredDeviceId.c_str());
         ShowHudNotification(
-            devName, L"Max ceiling locked at " + std::to_wstring(maxLimit) + L"%",
-            HudAccent::LimitAmber);
+            devName,
+            L"Live ceiling \u00B7 Clamped from " + std::to_wstring(prevPct) + L"%",
+            std::to_wstring(maxLimit) + L"%", maxLimit, HudAccent::LimitAmber);
       }
     }
   }
@@ -1701,8 +1791,8 @@ static void HandleDefaultChanged(const AudioEvent &ev) {
           g_lastBlockedHudTick = now;
           std::wstring devName = GetDeviceFriendlyName(ev.deviceId.c_str());
           ShowHudNotification(L"Kept Current Output",
-                              L"Blocked switch to " + devName,
-                              HudAccent::LockGreen);
+                              L"Blocked switch to " + devName, L"KEPT", -1,
+                              HudAccent::SwitchGuardBlue);
         }
         return;
       }
