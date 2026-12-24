@@ -2,7 +2,7 @@
 // @id              audio-hardware-volume-preset
 // @name            Safe Audio & Headphone Volume Guard
 // @description     Stop sudden Bluetooth, headphone & USB DAC volume blasts with auto limits, presets, and output switching lock
-// @version         1.6.0
+// @version         1.7.0
 // @author          Dev-StudioCode
 // @github          https://github.com/Dev-StudioCode
 // @homepage        https://github.com/Dev-StudioCode/Windows-Hardware-Volume-Preset
@@ -116,9 +116,9 @@ so place more specific rules before general ones.
   $name: 'Apply on mod startup'
   $description: 'Apply volume preset or safety limits to the current default audio device when the mod initializes.'
 
-- showHudToast: true
+- showHudToast: false
   $name: 'Show Mini-HUD notification pill'
-  $description: 'Briefly displays a subtle Windows 11 dark/light pill on screen when a preset, safety limit, or output lock triggers.'
+  $description: 'Off by default. Turn on to show a compact bottom-right notification pill above the taskbar when a device connects, disconnects, hits a volume limit, or has an output switch blocked.'
 
 - hudDurationMs: 1500
   $name: 'Mini-HUD display duration (ms)'
