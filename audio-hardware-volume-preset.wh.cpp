@@ -39,7 +39,7 @@ clipboard, then paste them into **Custom Device Presets**.
 | Media keys or scroll wheels push sensitive IEMs too loud | **Lock Max Volume Ceiling in real time** (`ON`) |
 | Quiet Bluetooth earbuds after disconnecting from phone | **Minimum Volume Safety Limit (%)** (e.g. `15`) |
 | New monitor HDMI / Type-C DAC steals default audio output | **Prevent auto-switching audio output** (`ON`) |
-| Want visual confirmation when presets or locks trigger | **Show Mini-HUD notification pill** (`ON` by default) |
+| Want visual confirmation when presets or locks trigger | **Show Mini-HUD notification pill** (`OFF` by default, toggle `ON`) |
 
 ## Features
 - **Instant Ear-Blast Protection:** Automatically sets headphones, speakers,
@@ -52,9 +52,11 @@ minimum floor, and optionally enforce an always-on max volume ceiling with
 your active playback device whenever an HDMI monitor, Type-C DAC, AUX jack, or
 Bluetooth headset connects, while still letting a temporarily disconnected
 preferred device reconnect cleanly.
-- **Windows-Native Mini-HUD Notification Pill:** A subtle, click-through dark/light
-pill briefly confirms preset changes, ceiling locks, or blocked output switches
-without stealing focus (customizable duration and screen corner).
+- **Windows-Native Mini-HUD Notification Pill (Optional, Off by Default):**
+Aligned cleanly above the bottom-right taskbar (including auto-hide and styled
+taskbars) with a prominent volume `%` badge and color-coded status accents:
+**Green** on device connect, **Red** on disconnect, **Amber** on safety
+limit/ceiling clamps, and **Blue** when blocking unwanted output switches.
 - **One-Click Device Detection & Smart Matching:** Scan connected playback
 devices in the background, copy suggested keywords (such as `AirPods`, `Sony`,
 `FiiO`, `DAC`) straight to your clipboard, and match rules automatically.
