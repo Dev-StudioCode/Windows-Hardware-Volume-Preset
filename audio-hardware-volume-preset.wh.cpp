@@ -124,15 +124,6 @@ so place more specific rules before general ones.
   $name: 'Mini-HUD display duration (ms)'
   $description: 'How long the notification pill stays visible before fading out (500 to 5000 ms).'
 
-- hudCorner: bottomRight
-  $name: 'Mini-HUD corner placement'
-  $description: 'Corner of your primary screen work area where the notification pill appears.'
-  $options:
-  - bottomRight: Bottom right
-  - bottomLeft: Bottom left
-  - topRight: Top right
-  - topLeft: Top left
-
 - preventOutputAutoSwitch: false
   $name: 'Prevent auto-switching audio output'
   $description: 'When enabled, keeps your previously selected default playback device active when a newly plugged-in Type-C DAC, AUX, or Bluetooth device connects instead of letting Windows switch output automatically.'
@@ -153,6 +144,7 @@ so place more specific rules before general ones.
 #include <mmdeviceapi.h>
 #include <objidl.h>
 #include <gdiplus.h>
+#include <shellapi.h>
 #include <windhawk_utils.h>
 
 #include <algorithm>
@@ -203,13 +195,6 @@ struct IPolicyConfig : public IUnknown {
   virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility(PCWSTR, INT) = 0;
 };
 
-enum class HudCorner {
-  BottomRight,
-  BottomLeft,
-  TopRight,
-  TopLeft,
-};
-
 enum class HudAccent {
   PresetBlue,
   LimitAmber,
@@ -221,7 +206,6 @@ struct HudToastPayload {
   std::wstring subtitle;
   HudAccent accent;
   int durationMs;
-  HudCorner corner;
 };
 
 // Global Configuration & State
@@ -234,9 +218,8 @@ static BOOL g_autoUnmute = TRUE;
 static BOOL g_applyOnStartup = TRUE;
 static BOOL g_preventOutputAutoSwitch = FALSE;
 static BOOL g_liveCeilingLock = FALSE;
-static BOOL g_showHudToast = TRUE;
+static BOOL g_showHudToast = FALSE;
 static int g_hudDurationMs = 1500;
-static HudCorner g_hudCorner = HudCorner::BottomRight;
 static std::vector<DeviceRule> g_rules;
 
 // Mini-HUD UI thread and layered window state
@@ -429,6 +412,57 @@ static void AddRoundedRectPath(Gdiplus::GraphicsPath &path, Gdiplus::REAL x,
   path.CloseFigure();
 }
 
+static POINT ComputeHudBottomRightPos(int width, int height, int dpi) {
+  POINT ptOrigin = {0, 0};
+  HMONITOR hMon = MonitorFromPoint(ptOrigin, MONITOR_DEFAULTTOPRIMARY);
+  MONITORINFO mi = {};
+  mi.cbSize = sizeof(mi);
+  if (!GetMonitorInfoW(hMon, &mi)) {
+    mi.rcMonitor = {0, 0, 1920, 1080};
+    mi.rcWork = {0, 0, 1920, 1032};
+  }
+
+  int rightEdge = (int)std::min(mi.rcWork.right, mi.rcMonitor.right);
+  int bottomEdge = (int)mi.rcWork.bottom;
+
+  APPBARDATA abd = {};
+  abd.cbSize = sizeof(abd);
+  if (SHAppBarMessage(ABM_GETTASKBARPOS, &abd) && abd.uEdge == ABE_BOTTOM &&
+      abd.rc.left < mi.rcMonitor.right && abd.rc.right > mi.rcMonitor.left) {
+    if (abd.rc.top > (mi.rcMonitor.top + mi.rcMonitor.bottom) / 2 &&
+        abd.rc.top < bottomEdge) {
+      bottomEdge = (int)abd.rc.top;
+    }
+  }
+
+  HWND trayHwnd = FindWindowW(L"Shell_TrayWnd", NULL);
+  RECT tbRect = {};
+  if (trayHwnd && IsWindowVisible(trayHwnd) &&
+      GetWindowRect(trayHwnd, &tbRect) &&
+      tbRect.left < mi.rcMonitor.right && tbRect.right > mi.rcMonitor.left) {
+    int tbHeight = (int)(tbRect.bottom - tbRect.top);
+    if (tbHeight >= MulDiv(24, dpi, 96) &&
+        tbRect.top > (mi.rcMonitor.top + mi.rcMonitor.bottom) / 2 &&
+        tbRect.top < bottomEdge) {
+      bottomEdge = (int)tbRect.top;
+    }
+  }
+
+  // Keep above auto-hide, floating, or styled taskbars so clock/tray icons stay clear
+  if (bottomEdge >= (int)mi.rcMonitor.bottom - MulDiv(24, dpi, 96)) {
+    bottomEdge = (int)mi.rcMonitor.bottom - MulDiv(52, dpi, 96);
+  }
+
+  int rightMargin = MulDiv(16, dpi, 96);
+  int bottomGap = MulDiv(14, dpi, 96);
+  POINT pos;
+  pos.x = std::max<int>((int)mi.rcMonitor.left + rightMargin,
+                        rightEdge - width - rightMargin);
+  pos.y = std::max<int>((int)mi.rcMonitor.top + bottomGap,
+                        bottomEdge - height - bottomGap);
+  return pos;
+}
+
 static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
                                    SIZE *outSize, POINT *outPos) {
   HDC screenDC = GetDC(NULL);
@@ -446,35 +480,9 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
 
   int width = MulDiv(340, dpi, 96);
   int height = MulDiv(68, dpi, 96);
-  int margin = MulDiv(18, dpi, 96);
-
-  RECT workArea = {0, 0, 1920, 1040};
-  SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
-
-  int posX = workArea.right - width - margin;
-  int posY = workArea.bottom - height - margin;
-  switch (payload.corner) {
-  case HudCorner::BottomLeft:
-    posX = workArea.left + margin;
-    posY = workArea.bottom - height - margin;
-    break;
-  case HudCorner::TopRight:
-    posX = workArea.right - width - margin;
-    posY = workArea.top + margin;
-    break;
-  case HudCorner::TopLeft:
-    posX = workArea.left + margin;
-    posY = workArea.top + margin;
-    break;
-  case HudCorner::BottomRight:
-  default:
-    posX = workArea.right - width - margin;
-    posY = workArea.bottom - height - margin;
-    break;
-  }
 
   *outSize = {width, height};
-  *outPos = {posX, posY};
+  *outPos = ComputeHudBottomRightPos(width, height, dpi);
 
   BITMAPINFO bi = {};
   bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -802,7 +810,6 @@ static void ShowHudNotification(const std::wstring &title,
   AcquireSRWLockShared(&g_lock);
   BOOL enabled = g_showHudToast;
   int durationMs = g_hudDurationMs;
-  HudCorner corner = g_hudCorner;
   ReleaseSRWLockShared(&g_lock);
 
   if (!enabled) {
@@ -818,7 +825,7 @@ static void ShowHudNotification(const std::wstring &title,
   }
 
   HudToastPayload *payload =
-      new HudToastPayload{title, subtitle, accent, durationMs, corner};
+      new HudToastPayload{title, subtitle, accent, durationMs};
   if (!PostMessageW(hwnd, WM_APP_SHOW_HUD, 0, (LPARAM)payload)) {
     delete payload;
   }
@@ -1025,18 +1032,6 @@ static void LoadSettings(bool settingsChanged) {
   g_liveCeilingLock = Wh_GetIntSetting(L"liveCeilingLock");
   g_showHudToast = Wh_GetIntSetting(L"showHudToast");
   g_hudDurationMs = std::clamp(Wh_GetIntSetting(L"hudDurationMs"), 500, 5000);
-
-  WindhawkUtils::StringSetting hudCornerSetting =
-      WindhawkUtils::StringSetting::make(L"hudCorner");
-  if (wcscmp(hudCornerSetting.get(), L"bottomLeft") == 0) {
-    g_hudCorner = HudCorner::BottomLeft;
-  } else if (wcscmp(hudCornerSetting.get(), L"topRight") == 0) {
-    g_hudCorner = HudCorner::TopRight;
-  } else if (wcscmp(hudCornerSetting.get(), L"topLeft") == 0) {
-    g_hudCorner = HudCorner::TopLeft;
-  } else {
-    g_hudCorner = HudCorner::BottomRight;
-  }
 
   g_rules.clear();
   for (int i = 0; i < 100; i++) {
