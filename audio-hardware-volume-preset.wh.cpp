@@ -163,6 +163,7 @@ struct DeviceRule {
 enum class AudioEventType {
   DeviceAdded,
   DeviceActivated,
+  DeviceDisconnected,
   DefaultChanged,
   EnforceCeiling,
   RefreshCeilingMonitor,
@@ -249,6 +250,8 @@ static const GUID kModVolumeContextGuid = {
 static std::wstring g_trackedDefaultIds[3];
 static std::wstring g_preferredDisconnectedIds[3];
 static std::unordered_map<std::wstring, ULONGLONG> g_recentActivatedTicks;
+static std::unordered_map<std::wstring, std::wstring> g_renderDeviceNames;
+static std::unordered_map<std::wstring, ULONGLONG> g_lastDisconnectHudTicks;
 static ULONGLONG g_selfRevertTicks[3] = {0, 0, 0};
 static ULONGLONG g_lastCeilingHudTick = 0;
 
@@ -1184,6 +1187,7 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId) {
     return;
   }
 
+  g_lastDisconnectHudTicks.erase(pwstrDeviceId);
   // Ensure it is a render (playback) endpoint, not an input/mic device
   IMMEndpoint *pEndpoint = NULL;
   hr = pDevice->QueryInterface(__uuidof(IMMEndpoint), (void **)&pEndpoint);
@@ -1232,6 +1236,7 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId) {
   Wh_Log(L"[Audio Event] Device connected: Friendly=\"%s\", Interface=\"%s\", "
          L"Desc=\"%s\"",
          szFriendlyName, szInterfaceName, szDeviceDesc);
+  g_renderDeviceNames[pwstrDeviceId] = szFriendlyName;
 
   int ruleTarget = -1;
   std::wstring matchedRuleName;
@@ -1372,6 +1377,11 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId) {
       if (doUnmute) {
         pEndpointVolume->SetMute(FALSE, &kModVolumeContextGuid);
       }
+    } else if (!shouldApply && beforeVol >= 0) {
+      ShowHudNotification(szFriendlyName,
+                          L"Connected \u00B7 In safe range",
+                          std::to_wstring(beforeVol) + L"%", beforeVol,
+                          HudAccent::ConnectedGreen);
     }
 
     pEndpointVolume->Release();
@@ -1422,9 +1432,15 @@ public:
   // -> ACTIVE)
   STDMETHODIMP OnDeviceStateChanged(LPCWSTR pwstrDeviceId,
                                     DWORD dwNewState) override {
-    if (dwNewState == DEVICE_STATE_ACTIVE && pwstrDeviceId) {
+    if (!pwstrDeviceId) {
+      return S_OK;
+    }
+    if (dwNewState == DEVICE_STATE_ACTIVE) {
       Wh_Log(L"OnDeviceStateChanged (ACTIVE): %s", pwstrDeviceId);
       QueueAudioEvent(AudioEventType::DeviceActivated, pwstrDeviceId,
+                      eMultimedia);
+    } else {
+      QueueAudioEvent(AudioEventType::DeviceDisconnected, pwstrDeviceId,
                       eMultimedia);
     }
     return S_OK;
@@ -1437,7 +1453,13 @@ public:
     return S_OK;
   }
 
-  STDMETHODIMP OnDeviceRemoved(LPCWSTR /*pwstrDeviceId*/) override { return S_OK; }
+  STDMETHODIMP OnDeviceRemoved(LPCWSTR pwstrDeviceId) override {
+    if (pwstrDeviceId) {
+      QueueAudioEvent(AudioEventType::DeviceDisconnected, pwstrDeviceId,
+                      eMultimedia);
+    }
+    return S_OK;
+  }
 
   // Called when the default output device switches
   STDMETHODIMP OnDefaultDeviceChanged(EDataFlow flow, ERole role,
@@ -1625,6 +1647,80 @@ static std::wstring GetDeviceFriendlyName(LPCWSTR deviceId) {
   }
   pDev->Release();
   return name;
+}
+
+static bool CacheRenderDeviceName(LPCWSTR deviceId) {
+  if (!deviceId || !*deviceId || !g_pEnumerator) {
+    return false;
+  }
+
+  IMMDevice *pDev = NULL;
+  if (FAILED(g_pEnumerator->GetDevice(deviceId, &pDev)) || !pDev) {
+    return false;
+  }
+
+  bool isRender = false;
+  IMMEndpoint *pEndpoint = NULL;
+  if (SUCCEEDED(pDev->QueryInterface(__uuidof(IMMEndpoint), (void **)&pEndpoint)) &&
+      pEndpoint) {
+    EDataFlow flow = eCapture;
+    if (SUCCEEDED(pEndpoint->GetDataFlow(&flow))) {
+      isRender = (flow == eRender);
+    }
+    pEndpoint->Release();
+  }
+
+  if (!isRender) {
+    pDev->Release();
+    return false;
+  }
+
+  std::wstring name = L"Audio Output";
+  IPropertyStore *pProps = NULL;
+  if (SUCCEEDED(pDev->OpenPropertyStore(STGM_READ, &pProps)) && pProps) {
+    PROPVARIANT varName;
+    PropVariantInit(&varName);
+    if (SUCCEEDED(pProps->GetValue(PKEY_Device_FriendlyName, &varName))) {
+      if (varName.vt == VT_LPWSTR && varName.pwszVal && varName.pwszVal[0]) {
+        name = varName.pwszVal;
+      }
+      PropVariantClear(&varName);
+    }
+    pProps->Release();
+  }
+  pDev->Release();
+  g_renderDeviceNames[deviceId] = name;
+  return true;
+}
+
+static void HandleDeviceDisconnected(LPCWSTR deviceId, ULONGLONG now) {
+  if (!deviceId || !*deviceId) {
+    return;
+  }
+
+  if (IsEndpointActive(deviceId)) {
+    return;
+  }
+
+  std::wstring devName;
+  auto cachedIt = g_renderDeviceNames.find(deviceId);
+  if (cachedIt != g_renderDeviceNames.end()) {
+    devName = cachedIt->second;
+  } else if (CacheRenderDeviceName(deviceId)) {
+    devName = g_renderDeviceNames[deviceId];
+  } else {
+    return;
+  }
+
+  auto lastIt = g_lastDisconnectHudTicks.find(deviceId);
+  if (lastIt != g_lastDisconnectHudTicks.end() && (now - lastIt->second) < 2500) {
+    return;
+  }
+  g_lastDisconnectHudTicks[deviceId] = now;
+
+  Wh_Log(L"[Audio Event] Playback device disconnected: \"%s\"", devName.c_str());
+  ShowHudNotification(devName, L"Playback device disconnected", L"OFF", -1,
+                      HudAccent::DisconnectedRed);
 }
 
 static void DetachCeilingMonitor() {
@@ -1870,6 +1966,11 @@ static void LogConnectedDevices() {
 
       Wh_Log(L"  -> Device #%u: \"%s\" (Current Volume: %d%%)", i + 1, szName,
              (int)(fVol * 100.0f + 0.5f));
+      LPWSTR pwstrId = NULL;
+      if (SUCCEEDED(pDevice->GetId(&pwstrId)) && pwstrId) {
+        g_renderDeviceNames[pwstrId] = szName;
+        CoTaskMemFree(pwstrId);
+      }
       pDevice->Release();
     }
   }
@@ -1928,6 +2029,7 @@ static DWORD WINAPI AudioMonitorThread(LPVOID /*lpParam*/) {
           case AudioEventType::DeviceAdded:
             if (!ev.deviceId.empty()) {
               g_recentActivatedTicks[ev.deviceId] = now;
+              CacheRenderDeviceName(ev.deviceId.c_str());
             }
             break;
           case AudioEventType::DeviceActivated:
@@ -1936,6 +2038,9 @@ static DWORD WINAPI AudioMonitorThread(LPVOID /*lpParam*/) {
               ApplyVolumeToDevice(ev.deviceId.c_str());
               EnforceCeilingOnMonitoredDevice();
             }
+            break;
+          case AudioEventType::DeviceDisconnected:
+            HandleDeviceDisconnected(ev.deviceId.c_str(), now);
             break;
           case AudioEventType::DefaultChanged:
             HandleDefaultChanged(ev);
