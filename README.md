@@ -25,14 +25,14 @@ Never get blasted by surprise 100% Bluetooth volume, blown-out USB-C DAC levels,
 | Media keys or scroll wheels blast sensitive IEMs / USB DACs | **Lock Max Volume Ceiling in real time** (`ON`) |
 | Bluetooth earbuds reconnect muted or barely audible after phone use | **Minimum Volume Safety Limit (%)** (e.g. `15`) |
 | Monitor HDMI or Type-C DAC steals default audio output on plug-in | **Prevent auto-switching audio output** (`ON`) |
-| Need quick visual confirmation when a preset or lock triggers | **Show Mini-HUD notification pill** (`ON` by default) |
+| Need quick visual confirmation when a preset or lock triggers | **Show Mini-HUD notification pill** (`OFF` by default, toggle `ON`) |
 
 ---
 
-## Key Features (`v1.6.0`)
+## Key Features (`v1.7.0`)
 
 - **Live Max-Volume Ceiling Lock (`IAudioEndpointVolumeCallback`):** Optional real-time guard (`liveCeilingLock`, off by default) that keeps volume capped at **Max Volume Safety Limit (%)** even if keyboard media keys, mouse wheels, or apps attempt to raise it above your safe ceiling while listening.
-- **Windows-Native Mini-HUD Notification Pill:** Lightweight, click-through layered Win32/GDI+ toast pill (`showHudToast`, on by default) that auto-matches Windows Light/Dark mode, uses rounded corners, and briefly fades in/out without stealing focus when a preset, ceiling clamp, or output switch lock triggers.
+- **Windows-Native Mini-HUD Notification Pill (Optional, Off by Default):** Click-through layered Win32/GDI+ toast pill (`showHudToast`, off by default) aligned cleanly above the bottom-right taskbar (including auto-hide and styled taskbars) with a prominent volume `%` readout bar, Dark/Light shell theme detection, and color-coded scenarios (**Green** connected, **Red** disconnected, **Amber** safety limit/ceiling clamp, **Blue** output switch blocked).
 - **Prevent Auto-Switching Audio Output (Optional):** Keeps your currently active playback device selected when an HDMI monitor, Type-C DAC, 3.5mm AUX jack, or Bluetooth device connects, while recognizing temporarily disconnected preferred headphones so they reconnect smoothly.
 - **Minimum & Maximum Volume Safety Limits:** Enforce both a lower floor (for quiet Bluetooth reconnects) and an upper ceiling at connect time. When **Apply to all devices by default** is disabled, devices already inside `[Minimum, Maximum]` are left untouched.
 - **One-Click Device Detection & Smart Keyword Matching:** Scan connected playback endpoints in the background, copy ready-to-paste rule keywords (for example `AirPods`, `Sony`, `FiiO`, `DAC`, `Speakers`) to the clipboard, and match rules by direct substring or filtered tokens.
@@ -76,9 +76,8 @@ If you prefer running without Windhawk, a lightweight native Win32 system tray b
 | **Apply to all devices by default** | `true` | If enabled, unmatched devices use Default Volume. If disabled, unmatched devices keep their current volume unless outside `[Minimum, Maximum]`. |
 | **Unmute on connect** | `true` | Automatically unmutes the playback endpoint when adjusting its volume. |
 | **Apply on mod startup** | `true` | Applies matching presets or safety limits to the current default output device when the mod initializes. |
-| **Show Mini-HUD notification pill** | `true` | Briefly displays a click-through Windows Light/Dark notification pill when a preset, ceiling lock, or output lock triggers. |
+| **Show Mini-HUD notification pill** | `false` | Off by default. Enable to display a bottom-right Windows Light/Dark pill above the taskbar showing device status, scenario color, and volume `%`. |
 | **Mini-HUD display duration (ms)** | `1500` | Duration (`500-5000 ms`) the Mini-HUD pill stays visible before fading out. |
-| **Mini-HUD corner placement** | `bottomRight` | Primary screen work-area corner (`bottomRight`, `bottomLeft`, `topRight`, or `topLeft`) for the Mini-HUD pill. |
 | **Prevent auto-switching audio output** | `false` | Keeps your previously selected default playback device active when Windows tries to switch to a newly plugged-in Type-C DAC, AUX, monitor, or Bluetooth device. |
 | **Custom Device Presets** | `[]` | Ordered list of `{ Device Name or Keyword, Volume (%) }` rules. Place more specific rules above general ones; the first match wins. |
 
