@@ -53,17 +53,17 @@ your active playback device whenever an HDMI monitor, Type-C DAC, AUX jack, or
 Bluetooth headset connects, while still letting a temporarily disconnected
 preferred device reconnect cleanly.
 - **Windows-Native Mini-HUD Notification Pill (Optional, Off by Default):**
-Aligned cleanly above the bottom-right taskbar (including auto-hide and styled
-taskbars) with a prominent volume `%` badge and color-coded status accents:
-**Green** on device connect, **Red** on disconnect, **Amber** on safety
-limit/ceiling clamps, and **Blue** when blocking unwanted output switches.
+Absolute black HUD pill (`#000000`) selectable across all 4 screen corners
+with automatic Windows taskbar clearance, a bold volume `%` readout badge,
+and scenario colors: **Green** on connect, **Red** on disconnect, **Amber** on
+safety limit/ceiling clamp, and **Blue** when blocking unwanted output switches.
 - **One-Click Device Detection & Smart Matching:** Scan connected playback
 devices in the background, copy suggested keywords (such as `AirPods`, `Sony`,
 `FiiO`, `DAC`) straight to your clipboard, and match rules automatically.
 - **Zero Idle CPU Usage:** Runs as a lightweight background tool mod driven by
 Windows Core Audio notifications (`IMMNotificationClient`).
 
-![Actual Mini-HUD notification pills in Dark and Light themes](https://raw.githubusercontent.com/Dev-StudioCode/Windows-Hardware-Volume-Preset/master/assets/hud-preview.png)
+![Actual Mini-HUD notification pills in absolute black theme](https://raw.githubusercontent.com/Dev-StudioCode/Windows-Hardware-Volume-Preset/master/assets/hud-preview.png)
 
 *Workflow overview (illustration):*
 
@@ -120,11 +120,20 @@ so place more specific rules before general ones.
 
 - showHudToast: false
   $name: 'Show Mini-HUD notification pill'
-  $description: 'Off by default. Turn on to show a compact bottom-right notification pill above the taskbar when a device connects, disconnects, hits a volume limit, or has an output switch blocked.'
+  $description: 'Off by default. Turn on to show an absolute black notification pill in your chosen screen corner when a device connects, disconnects, hits a volume limit, or has an output switch blocked.'
 
 - hudDurationMs: 1500
   $name: 'Mini-HUD display duration (ms)'
   $description: 'How long the notification pill stays visible before fading out (500 to 5000 ms).'
+
+- hudCorner: bottomRight
+  $name: 'Mini-HUD corner placement'
+  $description: 'Corner of your primary screen where the notification pill appears (automatically avoids covering the taskbar).'
+  $options:
+  - bottomRight: Bottom right
+  - bottomLeft: Bottom left
+  - topRight: Top right
+  - topLeft: Top left
 
 - preventOutputAutoSwitch: false
   $name: 'Prevent auto-switching audio output'
@@ -198,6 +207,13 @@ struct IPolicyConfig : public IUnknown {
   virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility(PCWSTR, INT) = 0;
 };
 
+enum class HudCorner {
+  BottomRight,
+  BottomLeft,
+  TopRight,
+  TopLeft,
+};
+
 enum class HudAccent {
   ConnectedGreen,
   DisconnectedRed,
@@ -212,6 +228,7 @@ struct HudToastPayload {
   int volumePercent;
   HudAccent accent;
   int durationMs;
+  HudCorner corner;
 };
 
 // Global Configuration & State
@@ -226,6 +243,7 @@ static BOOL g_preventOutputAutoSwitch = FALSE;
 static BOOL g_liveCeilingLock = FALSE;
 static BOOL g_showHudToast = FALSE;
 static int g_hudDurationMs = 1500;
+static HudCorner g_hudCorner = HudCorner::BottomRight;
 static std::vector<DeviceRule> g_rules;
 
 // Mini-HUD UI thread and layered window state
@@ -391,23 +409,6 @@ struct HudWindowState {
   int holdMs;
 };
 
-static bool IsWindowsLightTheme() {
-  DWORD value = 0;
-  DWORD size = sizeof(value);
-  LSTATUS st = RegGetValueW(
-      HKEY_CURRENT_USER,
-      L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-      L"SystemUsesLightTheme", RRF_RT_REG_DWORD, NULL, &value, &size);
-  if (st != ERROR_SUCCESS) {
-    size = sizeof(value);
-    st = RegGetValueW(
-        HKEY_CURRENT_USER,
-        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-        L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &value, &size);
-  }
-  return (st == ERROR_SUCCESS && value == 1);
-}
-
 static void AddRoundedRectPath(Gdiplus::GraphicsPath &path, Gdiplus::REAL x,
                                Gdiplus::REAL y, Gdiplus::REAL w,
                                Gdiplus::REAL h, Gdiplus::REAL radius) {
@@ -420,7 +421,7 @@ static void AddRoundedRectPath(Gdiplus::GraphicsPath &path, Gdiplus::REAL x,
   path.CloseFigure();
 }
 
-static POINT ComputeHudBottomRightPos(int width, int height, int dpi) {
+static POINT ComputeHudPos(HudCorner corner, int width, int height, int dpi) {
   POINT ptOrigin = {0, 0};
   HMONITOR hMon = MonitorFromPoint(ptOrigin, MONITOR_DEFAULTTOPRIMARY);
   MONITORINFO mi = {};
@@ -430,16 +431,29 @@ static POINT ComputeHudBottomRightPos(int width, int height, int dpi) {
     mi.rcWork = {0, 0, 1920, 1032};
   }
 
+  int leftEdge = (int)std::max(mi.rcWork.left, mi.rcMonitor.left);
+  int topEdge = (int)std::max(mi.rcWork.top, mi.rcMonitor.top);
   int rightEdge = (int)std::min(mi.rcWork.right, mi.rcMonitor.right);
-  int bottomEdge = (int)mi.rcWork.bottom;
+  int bottomEdge = (int)std::min(mi.rcWork.bottom, mi.rcMonitor.bottom);
+  int midX = (int)(mi.rcMonitor.left + mi.rcMonitor.right) / 2;
+  int midY = (int)(mi.rcMonitor.top + mi.rcMonitor.bottom) / 2;
 
   APPBARDATA abd = {};
   abd.cbSize = sizeof(abd);
-  if (SHAppBarMessage(ABM_GETTASKBARPOS, &abd) && abd.uEdge == ABE_BOTTOM &&
-      abd.rc.left < mi.rcMonitor.right && abd.rc.right > mi.rcMonitor.left) {
-    if (abd.rc.top > (mi.rcMonitor.top + mi.rcMonitor.bottom) / 2 &&
-        abd.rc.top < bottomEdge) {
+  if (SHAppBarMessage(ABM_GETTASKBARPOS, &abd) &&
+      abd.rc.left < mi.rcMonitor.right && abd.rc.right > mi.rcMonitor.left &&
+      abd.rc.top < mi.rcMonitor.bottom && abd.rc.bottom > mi.rcMonitor.top) {
+    if (abd.uEdge == ABE_BOTTOM && abd.rc.top > midY && abd.rc.top < bottomEdge) {
       bottomEdge = (int)abd.rc.top;
+    } else if (abd.uEdge == ABE_TOP && abd.rc.bottom < midY &&
+               abd.rc.bottom > topEdge) {
+      topEdge = (int)abd.rc.bottom;
+    } else if (abd.uEdge == ABE_LEFT && abd.rc.right < midX &&
+               abd.rc.right > leftEdge) {
+      leftEdge = (int)abd.rc.right;
+    } else if (abd.uEdge == ABE_RIGHT && abd.rc.left > midX &&
+               abd.rc.left < rightEdge) {
+      rightEdge = (int)abd.rc.left;
     }
   }
 
@@ -449,8 +463,7 @@ static POINT ComputeHudBottomRightPos(int width, int height, int dpi) {
       GetWindowRect(trayHwnd, &tbRect) &&
       tbRect.left < mi.rcMonitor.right && tbRect.right > mi.rcMonitor.left) {
     int tbHeight = (int)(tbRect.bottom - tbRect.top);
-    if (tbHeight >= MulDiv(24, dpi, 96) &&
-        tbRect.top > (mi.rcMonitor.top + mi.rcMonitor.bottom) / 2 &&
+    if (tbHeight >= MulDiv(24, dpi, 96) && tbRect.top > midY &&
         tbRect.top < bottomEdge) {
       bottomEdge = (int)tbRect.top;
     }
@@ -461,13 +474,32 @@ static POINT ComputeHudBottomRightPos(int width, int height, int dpi) {
     bottomEdge = (int)mi.rcMonitor.bottom - MulDiv(52, dpi, 96);
   }
 
-  int rightMargin = MulDiv(16, dpi, 96);
-  int bottomGap = MulDiv(14, dpi, 96);
+  int edgePadX = MulDiv(16, dpi, 96);
+  int edgePadY = MulDiv(14, dpi, 96);
   POINT pos;
-  pos.x = std::max<int>((int)mi.rcMonitor.left + rightMargin,
-                        rightEdge - width - rightMargin);
-  pos.y = std::max<int>((int)mi.rcMonitor.top + bottomGap,
-                        bottomEdge - height - bottomGap);
+  switch (corner) {
+  case HudCorner::BottomLeft:
+    pos.x = leftEdge + edgePadX;
+    pos.y = bottomEdge - height - edgePadY;
+    break;
+  case HudCorner::TopRight:
+    pos.x = rightEdge - width - edgePadX;
+    pos.y = topEdge + edgePadY;
+    break;
+  case HudCorner::TopLeft:
+    pos.x = leftEdge + edgePadX;
+    pos.y = topEdge + edgePadY;
+    break;
+  case HudCorner::BottomRight:
+  default:
+    pos.x = rightEdge - width - edgePadX;
+    pos.y = bottomEdge - height - edgePadY;
+    break;
+  }
+  pos.x = std::clamp<int>(pos.x, (int)mi.rcMonitor.left + edgePadX,
+                          (int)mi.rcMonitor.right - width - edgePadX);
+  pos.y = std::clamp<int>(pos.y, (int)mi.rcMonitor.top + edgePadY,
+                          (int)mi.rcMonitor.bottom - height - edgePadY);
   return pos;
 }
 
@@ -490,7 +522,7 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
   int height = MulDiv(74, dpi, 96);
 
   *outSize = {width, height};
-  *outPos = ComputeHudBottomRightPos(width, height, dpi);
+  *outPos = ComputeHudPos(payload.corner, width, height, dpi);
 
   BITMAPINFO bi = {};
   bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -522,52 +554,36 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
     g.Clear(Gdiplus::Color(0, 0, 0, 0));
 
-    bool light = IsWindowsLightTheme();
-    Gdiplus::Color bgColor = light ? Gdiplus::Color(248, 250, 252, 255)
-                                   : Gdiplus::Color(246, 22, 26, 35);
-    Gdiplus::Color borderColor = light ? Gdiplus::Color(58, 0, 0, 0)
-                                       : Gdiplus::Color(68, 255, 255, 255);
-    Gdiplus::Color titleColor = light ? Gdiplus::Color(255, 20, 24, 33)
-                                      : Gdiplus::Color(255, 245, 248, 252);
-    Gdiplus::Color subColor = light ? Gdiplus::Color(255, 84, 96, 114)
-                                    : Gdiplus::Color(255, 162, 175, 196);
+    // Absolute black card surface with crisp contrast across all scenarios
+    Gdiplus::Color bgColor(252, 0, 0, 0);
+    Gdiplus::Color borderColor(68, 255, 255, 255);
+    Gdiplus::Color titleColor(255, 255, 255, 255);
+    Gdiplus::Color subColor(255, 166, 176, 192);
 
     Gdiplus::Color accentColor;
     Gdiplus::Color badgeBgColor;
     Gdiplus::Color badgeBorderColor;
     switch (payload.accent) {
     case HudAccent::DisconnectedRed:
-      accentColor = light ? Gdiplus::Color(255, 196, 43, 28)
-                          : Gdiplus::Color(255, 248, 81, 73);
-      badgeBgColor = light ? Gdiplus::Color(28, 196, 43, 28)
-                           : Gdiplus::Color(36, 248, 81, 73);
-      badgeBorderColor = light ? Gdiplus::Color(86, 196, 43, 28)
-                               : Gdiplus::Color(96, 248, 81, 73);
+      accentColor = Gdiplus::Color(255, 248, 81, 73);
+      badgeBgColor = Gdiplus::Color(34, 248, 81, 73);
+      badgeBorderColor = Gdiplus::Color(96, 248, 81, 73);
       break;
     case HudAccent::LimitAmber:
-      accentColor = light ? Gdiplus::Color(255, 198, 125, 0)
-                          : Gdiplus::Color(255, 255, 185, 0);
-      badgeBgColor = light ? Gdiplus::Color(30, 198, 125, 0)
-                           : Gdiplus::Color(36, 255, 185, 0);
-      badgeBorderColor = light ? Gdiplus::Color(90, 198, 125, 0)
-                               : Gdiplus::Color(96, 255, 185, 0);
+      accentColor = Gdiplus::Color(255, 255, 185, 0);
+      badgeBgColor = Gdiplus::Color(34, 255, 185, 0);
+      badgeBorderColor = Gdiplus::Color(96, 255, 185, 0);
       break;
     case HudAccent::SwitchGuardBlue:
-      accentColor = light ? Gdiplus::Color(255, 0, 120, 212)
-                          : Gdiplus::Color(255, 76, 194, 255);
-      badgeBgColor = light ? Gdiplus::Color(26, 0, 120, 212)
-                           : Gdiplus::Color(34, 76, 194, 255);
-      badgeBorderColor = light ? Gdiplus::Color(84, 0, 120, 212)
-                               : Gdiplus::Color(92, 76, 194, 255);
+      accentColor = Gdiplus::Color(255, 76, 194, 255);
+      badgeBgColor = Gdiplus::Color(34, 76, 194, 255);
+      badgeBorderColor = Gdiplus::Color(92, 76, 194, 255);
       break;
     case HudAccent::ConnectedGreen:
     default:
-      accentColor = light ? Gdiplus::Color(255, 16, 124, 16)
-                          : Gdiplus::Color(255, 63, 185, 80);
-      badgeBgColor = light ? Gdiplus::Color(28, 16, 124, 16)
-                           : Gdiplus::Color(36, 63, 185, 80);
-      badgeBorderColor = light ? Gdiplus::Color(86, 16, 124, 16)
-                               : Gdiplus::Color(96, 63, 185, 80);
+      accentColor = Gdiplus::Color(255, 63, 185, 80);
+      badgeBgColor = Gdiplus::Color(34, 63, 185, 80);
+      badgeBorderColor = Gdiplus::Color(96, 63, 185, 80);
       break;
     }
 
@@ -630,8 +646,7 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
       Gdiplus::GraphicsPath trackPath;
       AddRoundedRectPath(trackPath, meterX, meterY, meterW, meterH,
                          meterH / 2.0f);
-      Gdiplus::SolidBrush trackBrush(light ? Gdiplus::Color(42, 0, 0, 0)
-                                           : Gdiplus::Color(46, 255, 255, 255));
+      Gdiplus::SolidBrush trackBrush(Gdiplus::Color(46, 255, 255, 255));
       g.FillPath(&trackBrush, &trackPath);
 
       if (pct > 0) {
@@ -900,6 +915,7 @@ static void ShowHudNotification(const std::wstring &title,
   AcquireSRWLockShared(&g_lock);
   BOOL enabled = g_showHudToast;
   int durationMs = g_hudDurationMs;
+  HudCorner corner = g_hudCorner;
   ReleaseSRWLockShared(&g_lock);
 
   if (!enabled) {
@@ -915,7 +931,7 @@ static void ShowHudNotification(const std::wstring &title,
   }
 
   HudToastPayload *payload = new HudToastPayload{
-      title, subtitle, badgeText, volumePercent, accent, durationMs};
+      title, subtitle, badgeText, volumePercent, accent, durationMs, corner};
   if (!PostMessageW(hwnd, WM_APP_SHOW_HUD, 0, (LPARAM)payload)) {
     delete payload;
   }
@@ -1122,6 +1138,18 @@ static void LoadSettings(bool settingsChanged) {
   g_liveCeilingLock = Wh_GetIntSetting(L"liveCeilingLock");
   g_showHudToast = Wh_GetIntSetting(L"showHudToast");
   g_hudDurationMs = std::clamp(Wh_GetIntSetting(L"hudDurationMs"), 500, 5000);
+
+  WindhawkUtils::StringSetting hudCornerSetting =
+      WindhawkUtils::StringSetting::make(L"hudCorner");
+  if (wcscmp(hudCornerSetting.get(), L"bottomLeft") == 0) {
+    g_hudCorner = HudCorner::BottomLeft;
+  } else if (wcscmp(hudCornerSetting.get(), L"topRight") == 0) {
+    g_hudCorner = HudCorner::TopRight;
+  } else if (wcscmp(hudCornerSetting.get(), L"topLeft") == 0) {
+    g_hudCorner = HudCorner::TopLeft;
+  } else {
+    g_hudCorner = HudCorner::BottomRight;
+  }
 
   g_rules.clear();
   for (int i = 0; i < 100; i++) {
