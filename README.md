@@ -25,20 +25,20 @@ Never get blasted by surprise 100% Bluetooth volume, blown-out USB-C DAC levels,
 | Media keys or scroll wheels blast sensitive IEMs / USB DACs | **Lock Max Volume Ceiling in real time** (`ON`) |
 | Bluetooth earbuds reconnect muted or barely audible after phone use | **Minimum Volume Safety Limit (%)** (e.g. `15`) |
 | Monitor HDMI or Type-C DAC steals default audio output on plug-in | **Prevent auto-switching audio output** (`ON`) |
-| Need quick visual confirmation when a preset or lock triggers | **Show Mini-HUD notification pill** (`OFF` by default, toggle `ON`) |
+| Need quick visual confirmation when a preset or lock triggers | **Show Mini-HUD notification pill** (`ON` by default) |
 
 ---
 
 ## Key Features (`v1.7.0`)
 
 - **Live Max-Volume Ceiling Lock (`IAudioEndpointVolumeCallback`):** Optional real-time guard (`liveCeilingLock`, off by default) that keeps volume capped at **Max Volume Safety Limit (%)** even if keyboard media keys, mouse wheels, or apps attempt to raise it above your safe ceiling while listening.
-- **Windows-Native Mini-HUD Notification Pill (Optional, Off by Default):** Absolute black click-through layered Win32/GDI+ toast pill (`#000000`, `showHudToast`, off by default) selectable across all 4 screen corners with automatic Windows taskbar clearance, a prominent volume `%` readout bar, and color-coded scenarios (**Green** connected, **Red** disconnected, **Amber** safety limit/ceiling clamp, **Blue** output switch blocked).
+- **Windows-Native Mini-HUD Notification Pill (Toggleable, On by Default):** Click-through layered Win32/GDI+ toast pill (`miniHud.enabled`, on by default) with selectable **Dark** or **Light** theme across all 4 screen corners with automatic Windows taskbar clearance, a prominent volume `%` readout bar, and color-coded scenarios (**Green** connected, **Red** disconnected only for actually connected devices, **Amber** safety limit/ceiling clamp, **Blue** output switch blocked).
 - **Prevent Auto-Switching Audio Output (Optional):** Keeps your currently active playback device selected when an HDMI monitor, Type-C DAC, 3.5mm AUX jack, or Bluetooth device connects, while recognizing temporarily disconnected preferred headphones so they reconnect smoothly.
 - **Minimum & Maximum Volume Safety Limits:** Enforce both a lower floor (for quiet Bluetooth reconnects) and an upper ceiling at connect time. When **Apply to all devices by default** is disabled, devices already inside `[Minimum, Maximum]` are left untouched.
 - **One-Click Device Detection & Smart Keyword Matching:** Scan connected playback endpoints in the background, copy ready-to-paste rule keywords (for example `AirPods`, `Sony`, `FiiO`, `DAC`, `Speakers`) to the clipboard, and match rules by direct substring or filtered tokens.
 - **Auto-Unmute, Startup Enforcement & Zero Idle CPU:** Event-driven Core Audio architecture (`IMMNotificationClient`) with duplicate-event debouncing (`1.5s`), zero polling, and standalone tray app option in [`standalone/`](./standalone).
 
-![Actual Mini-HUD notification pills in absolute black theme](https://raw.githubusercontent.com/Dev-StudioCode/Windows-Hardware-Volume-Preset/master/assets/hud-preview.png)
+![Actual Mini-HUD notification pills in Dark and Light themes](https://raw.githubusercontent.com/Dev-StudioCode/Windows-Hardware-Volume-Preset/master/assets/hud-preview.png)
 
 *Workflow overview (illustration):*
 
@@ -76,10 +76,11 @@ If you prefer running without Windhawk, a lightweight native Win32 system tray b
 | **Apply to all devices by default** | `true` | If enabled, unmatched devices use Default Volume. If disabled, unmatched devices keep their current volume unless outside `[Minimum, Maximum]`. |
 | **Unmute on connect** | `true` | Automatically unmutes the playback endpoint when adjusting its volume. |
 | **Apply on mod startup** | `true` | Applies matching presets or safety limits to the current default output device when the mod initializes. |
-| **Show Mini-HUD notification pill** | `false` | Off by default. Enable to display an absolute black notification pill in your chosen corner showing device status, scenario color, and volume `%`. |
-| **Mini-HUD display duration (ms)** | `1500` | Duration (`500-5000 ms`) the Mini-HUD pill stays visible before fading out. |
-| **Mini-HUD corner placement** | `bottomRight` | Primary screen corner (`bottomRight`, `bottomLeft`, `topRight`, or `topLeft`) for the Mini-HUD pill, automatically avoiding the taskbar. |
 | **Prevent auto-switching audio output** | `false` | Keeps your previously selected default playback device active when Windows tries to switch to a newly plugged-in Type-C DAC, AUX, monitor, or Bluetooth device. |
+| **Mini-HUD Notification Pill -> Show Mini-HUD notification pill** | `true` | On by default (`miniHud.enabled`). Displays a notification pill in your chosen theme and corner showing device status, scenario color, and volume `%`. |
+| **Mini-HUD Notification Pill -> Theme** | `dark` | Visual theme of the Mini-HUD pill (`miniHud.theme`: `dark` or `light`). |
+| **Mini-HUD Notification Pill -> Display duration (ms)** | `1500` | Duration (`miniHud.durationMs`: `500-5000 ms`) the Mini-HUD pill stays visible before fading out. |
+| **Mini-HUD Notification Pill -> Corner placement** | `bottomRight` | Primary screen corner (`miniHud.corner`: `bottomRight`, `bottomLeft`, `topRight`, or `topLeft`) for the Mini-HUD pill, automatically avoiding the taskbar. |
 | **Custom Device Presets** | `[]` | Ordered list of `{ Device Name or Keyword, Volume (%) }` rules. Place more specific rules above general ones; the first match wins. |
 
 ---
