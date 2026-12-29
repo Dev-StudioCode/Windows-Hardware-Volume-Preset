@@ -486,17 +486,22 @@ static POINT ComputeHudPos(HudCorner corner, int width, int height, int dpi) {
   int midX = (int)(mi.rcMonitor.left + mi.rcMonitor.right) / 2;
   int midY = (int)(mi.rcMonitor.top + mi.rcMonitor.bottom) / 2;
 
-  bool tbOnBottom = false;
+  APPBARDATA stateAbd = {};
+  stateAbd.cbSize = sizeof(stateAbd);
+  bool isAutoHide =
+      (SHAppBarMessage(ABM_GETSTATE, &stateAbd) & ABS_AUTOHIDE) != 0;
+
   APPBARDATA abd = {};
   abd.cbSize = sizeof(abd);
-  if (SHAppBarMessage(ABM_GETTASKBARPOS, &abd) &&
+  bool hasTaskbarPos =
+      SHAppBarMessage(ABM_GETTASKBARPOS, &abd) != FALSE &&
       abd.rc.left < mi.rcMonitor.right && abd.rc.right > mi.rcMonitor.left &&
-      abd.rc.top < mi.rcMonitor.bottom && abd.rc.bottom > mi.rcMonitor.top) {
-    if (abd.uEdge == ABE_BOTTOM && abd.rc.top > midY) {
-      tbOnBottom = true;
-      if (abd.rc.top < bottomEdge) {
-        bottomEdge = (int)abd.rc.top;
-      }
+      abd.rc.top < mi.rcMonitor.bottom && abd.rc.bottom > mi.rcMonitor.top;
+
+  if (!isAutoHide && hasTaskbarPos) {
+    if (abd.uEdge == ABE_BOTTOM && abd.rc.top > midY &&
+        abd.rc.top < bottomEdge) {
+      bottomEdge = (int)abd.rc.top;
     } else if (abd.uEdge == ABE_TOP && abd.rc.bottom < midY &&
                abd.rc.bottom > topEdge) {
       topEdge = (int)abd.rc.bottom;
@@ -509,29 +514,20 @@ static POINT ComputeHudPos(HudCorner corner, int width, int height, int dpi) {
     }
   }
 
+  // Detect a currently shown bottom taskbar (including open auto-hide or
+  // transparent/styled taskbars); when hidden, align flush to the corner
   HWND trayHwnd = FindWindowW(L"Shell_TrayWnd", NULL);
   RECT tbRect = {};
   if (trayHwnd && IsWindowVisible(trayHwnd) &&
       GetWindowRect(trayHwnd, &tbRect) && tbRect.left < mi.rcMonitor.right &&
       tbRect.right > mi.rcMonitor.left) {
-    int tbHeight = (int)(tbRect.bottom - tbRect.top);
-    if (tbHeight >= MulDiv(24, dpi, 96) && tbRect.top > midY) {
-      tbOnBottom = true;
-      if (tbRect.top < bottomEdge) {
-        bottomEdge = (int)tbRect.top;
-      }
+    int tbVisibleHeight = (int)std::min(tbRect.bottom, mi.rcMonitor.bottom) -
+                          (int)std::max(tbRect.top, mi.rcMonitor.top);
+    if (tbVisibleHeight >= MulDiv(20, dpi, 96) && tbRect.top > midY &&
+        tbRect.top < (int)mi.rcMonitor.bottom - MulDiv(12, dpi, 96) &&
+        tbRect.top < bottomEdge) {
+      bottomEdge = (int)tbRect.top;
     }
-  }
-
-  APPBARDATA stateAbd = {};
-  stateAbd.cbSize = sizeof(stateAbd);
-  bool isAutoHide = (SHAppBarMessage(ABM_GETSTATE, &stateAbd) & ABS_AUTOHIDE) != 0;
-
-  // Clear auto-hide or transparent/styled bottom taskbars without shifting
-  // bottom corners when the taskbar is docked on top, left, or right
-  if (tbOnBottom &&
-      (isAutoHide || bottomEdge >= (int)mi.rcMonitor.bottom - MulDiv(24, dpi, 96))) {
-    bottomEdge = (int)mi.rcMonitor.bottom - MulDiv(52, dpi, 96);
   }
 
   int edgePadX = MulDiv(16, dpi, 96);
