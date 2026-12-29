@@ -29,10 +29,10 @@ Never get blasted by surprise 100% Bluetooth volume, blown-out USB-C DAC levels,
 
 ---
 
-## Key Features (`v1.7.0`)
+## Key Features (`v1.8.0`)
 
 - **Live Max-Volume Ceiling Lock (`IAudioEndpointVolumeCallback`):** Optional real-time guard (`liveCeilingLock`, off by default) that keeps volume capped at **Max Volume Safety Limit (%)** even if keyboard media keys, mouse wheels, or apps attempt to raise it above your safe ceiling while listening.
-- **Windows-Native Mini-HUD Notification Pill (Toggleable, On by Default):** Click-through layered Win32/GDI+ toast pill (`miniHud.enabled`, on by default) with selectable **Dark** or **Light** theme across all 4 screen corners with automatic Windows taskbar clearance, a prominent volume `%` readout bar, and color-coded scenarios (**Green** connected, **Red** disconnected only for actually connected devices, **Amber** safety limit/ceiling clamp, **Blue** output switch blocked).
+- **Windows-Native Mini-HUD Notification Pill (Toggleable, On by Default):** Click-through layered Win32/GDI+ toast pill (`miniHud.enabled`, on by default) with 4 selectable themes (**Dark**, **Light**, **Midnight Blue**, **High Contrast**) across all 4 screen corners. Bottom corners sit right above the taskbar when shown and align flush to the screen corner when the taskbar is hidden, with a prominent volume `%` readout bar and color-coded scenarios (**Green** connected, **Red** disconnected only for actually connected devices, **Amber** safety limit/ceiling clamp, **Blue** output switch blocked).
 - **Prevent Auto-Switching Audio Output (Optional):** Keeps your currently active playback device selected when an HDMI monitor, Type-C DAC, 3.5mm AUX jack, or Bluetooth device connects, while recognizing temporarily disconnected preferred headphones so they reconnect smoothly.
 - **Minimum & Maximum Volume Safety Limits:** Enforce both a lower floor (for quiet Bluetooth reconnects) and an upper ceiling at connect time. When **Apply to all devices by default** is disabled, devices already inside `[Minimum, Maximum]` are left untouched.
 - **One-Click Device Detection & Smart Keyword Matching:** Scan connected playback endpoints in the background, copy ready-to-paste rule keywords (for example `AirPods`, `Sony`, `FiiO`, `DAC`, `Speakers`) to the clipboard, and match rules by direct substring or filtered tokens.
