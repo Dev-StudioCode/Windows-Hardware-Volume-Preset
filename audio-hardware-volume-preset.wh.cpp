@@ -559,6 +559,77 @@ static POINT ComputeHudPos(HudCorner corner, int width, int height, int dpi) {
   return pos;
 }
 
+struct HudThemePalette {
+  Gdiplus::Color bgColor;
+  Gdiplus::Color borderColor;
+  Gdiplus::REAL borderWidth;
+  Gdiplus::Color titleColor;
+  Gdiplus::Color subColor;
+  Gdiplus::Color trackColor;
+  Gdiplus::Color accentColor;
+  Gdiplus::Color badgeBgColor;
+  Gdiplus::Color badgeBorderColor;
+};
+
+static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
+  HudThemePalette p = {};
+  bool light = (theme == HudTheme::Light);
+
+  if (light) {
+    p.bgColor = Gdiplus::Color(248, 250, 252, 255);
+    p.borderColor = Gdiplus::Color(58, 0, 0, 0);
+    p.borderWidth = 1.0f;
+    p.titleColor = Gdiplus::Color(255, 20, 24, 33);
+    p.subColor = Gdiplus::Color(255, 84, 96, 114);
+    p.trackColor = Gdiplus::Color(42, 0, 0, 0);
+  } else {
+    p.bgColor = Gdiplus::Color(252, 0, 0, 0);
+    p.borderColor = Gdiplus::Color(68, 255, 255, 255);
+    p.borderWidth = 1.0f;
+    p.titleColor = Gdiplus::Color(255, 255, 255, 255);
+    p.subColor = Gdiplus::Color(255, 166, 176, 192);
+    p.trackColor = Gdiplus::Color(46, 255, 255, 255);
+  }
+
+  switch (accent) {
+  case HudAccent::DisconnectedRed:
+    p.accentColor = light ? Gdiplus::Color(255, 196, 43, 28)
+                          : Gdiplus::Color(255, 248, 81, 73);
+    p.badgeBgColor = light ? Gdiplus::Color(28, 196, 43, 28)
+                           : Gdiplus::Color(34, 248, 81, 73);
+    p.badgeBorderColor = light ? Gdiplus::Color(86, 196, 43, 28)
+                               : Gdiplus::Color(96, 248, 81, 73);
+    break;
+  case HudAccent::LimitAmber:
+    p.accentColor = light ? Gdiplus::Color(255, 198, 125, 0)
+                          : Gdiplus::Color(255, 255, 185, 0);
+    p.badgeBgColor = light ? Gdiplus::Color(30, 198, 125, 0)
+                           : Gdiplus::Color(34, 255, 185, 0);
+    p.badgeBorderColor = light ? Gdiplus::Color(90, 198, 125, 0)
+                               : Gdiplus::Color(96, 255, 185, 0);
+    break;
+  case HudAccent::SwitchGuardBlue:
+    p.accentColor = light ? Gdiplus::Color(255, 0, 120, 212)
+                          : Gdiplus::Color(255, 76, 194, 255);
+    p.badgeBgColor = light ? Gdiplus::Color(26, 0, 120, 212)
+                           : Gdiplus::Color(34, 76, 194, 255);
+    p.badgeBorderColor = light ? Gdiplus::Color(84, 0, 120, 212)
+                               : Gdiplus::Color(92, 76, 194, 255);
+    break;
+  case HudAccent::ConnectedGreen:
+  default:
+    p.accentColor = light ? Gdiplus::Color(255, 16, 124, 16)
+                          : Gdiplus::Color(255, 63, 185, 80);
+    p.badgeBgColor = light ? Gdiplus::Color(28, 16, 124, 16)
+                           : Gdiplus::Color(34, 63, 185, 80);
+    p.badgeBorderColor = light ? Gdiplus::Color(86, 16, 124, 16)
+                               : Gdiplus::Color(96, 63, 185, 80);
+    break;
+  }
+
+  return p;
+}
+
 static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
                                    SIZE *outSize, POINT *outPos) {
   HDC screenDC = GetDC(NULL);
@@ -610,64 +681,17 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
     g.Clear(Gdiplus::Color(0, 0, 0, 0));
 
-    bool light = (payload.theme == HudTheme::Light);
-    Gdiplus::Color bgColor = light ? Gdiplus::Color(248, 250, 252, 255)
-                                   : Gdiplus::Color(252, 0, 0, 0);
-    Gdiplus::Color borderColor =
-        light ? Gdiplus::Color(58, 0, 0, 0) : Gdiplus::Color(68, 255, 255, 255);
-    Gdiplus::Color titleColor = light ? Gdiplus::Color(255, 20, 24, 33)
-                                      : Gdiplus::Color(255, 255, 255, 255);
-    Gdiplus::Color subColor = light ? Gdiplus::Color(255, 84, 96, 114)
-                                    : Gdiplus::Color(255, 166, 176, 192);
-
-    Gdiplus::Color accentColor;
-    Gdiplus::Color badgeBgColor;
-    Gdiplus::Color badgeBorderColor;
-    switch (payload.accent) {
-    case HudAccent::DisconnectedRed:
-      accentColor = light ? Gdiplus::Color(255, 196, 43, 28)
-                          : Gdiplus::Color(255, 248, 81, 73);
-      badgeBgColor = light ? Gdiplus::Color(28, 196, 43, 28)
-                           : Gdiplus::Color(34, 248, 81, 73);
-      badgeBorderColor = light ? Gdiplus::Color(86, 196, 43, 28)
-                               : Gdiplus::Color(96, 248, 81, 73);
-      break;
-    case HudAccent::LimitAmber:
-      accentColor = light ? Gdiplus::Color(255, 198, 125, 0)
-                          : Gdiplus::Color(255, 255, 185, 0);
-      badgeBgColor = light ? Gdiplus::Color(30, 198, 125, 0)
-                           : Gdiplus::Color(34, 255, 185, 0);
-      badgeBorderColor = light ? Gdiplus::Color(90, 198, 125, 0)
-                               : Gdiplus::Color(96, 255, 185, 0);
-      break;
-    case HudAccent::SwitchGuardBlue:
-      accentColor = light ? Gdiplus::Color(255, 0, 120, 212)
-                          : Gdiplus::Color(255, 76, 194, 255);
-      badgeBgColor = light ? Gdiplus::Color(26, 0, 120, 212)
-                           : Gdiplus::Color(34, 76, 194, 255);
-      badgeBorderColor = light ? Gdiplus::Color(84, 0, 120, 212)
-                               : Gdiplus::Color(92, 76, 194, 255);
-      break;
-    case HudAccent::ConnectedGreen:
-    default:
-      accentColor = light ? Gdiplus::Color(255, 16, 124, 16)
-                          : Gdiplus::Color(255, 63, 185, 80);
-      badgeBgColor = light ? Gdiplus::Color(28, 16, 124, 16)
-                           : Gdiplus::Color(34, 63, 185, 80);
-      badgeBorderColor = light ? Gdiplus::Color(86, 16, 124, 16)
-                               : Gdiplus::Color(96, 63, 185, 80);
-      break;
-    }
+    HudThemePalette pal = GetHudThemePalette(payload.theme, payload.accent);
 
     Gdiplus::REAL radius = (Gdiplus::REAL)MulDiv(12, dpi, 96);
     Gdiplus::GraphicsPath cardPath;
     AddRoundedRectPath(cardPath, 1.0f, 1.0f, (Gdiplus::REAL)(width - 2),
                        (Gdiplus::REAL)(height - 2), radius);
 
-    Gdiplus::SolidBrush bgBrush(bgColor);
+    Gdiplus::SolidBrush bgBrush(pal.bgColor);
     g.FillPath(&bgBrush, &cardPath);
 
-    Gdiplus::Pen borderPen(borderColor, 1.0f);
+    Gdiplus::Pen borderPen(pal.borderColor, pal.borderWidth);
     g.DrawPath(&borderPen, &cardPath);
 
     // Accent bar on left edge
@@ -677,7 +701,7 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
     Gdiplus::REAL barH = (Gdiplus::REAL)(height - MulDiv(28, dpi, 96));
     Gdiplus::GraphicsPath barPath;
     AddRoundedRectPath(barPath, barX, barY, barW, barH, barW / 2.0f);
-    Gdiplus::SolidBrush accentBrush(accentColor);
+    Gdiplus::SolidBrush accentBrush(pal.accentColor);
     g.FillPath(&accentBrush, &barPath);
 
     // Right-side prominent volume % / status hero badge
@@ -690,9 +714,9 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
 
     Gdiplus::GraphicsPath badgePath;
     AddRoundedRectPath(badgePath, badgeX, badgeY, badgeW, badgeH, badgeRadius);
-    Gdiplus::SolidBrush badgeBgBrush(badgeBgColor);
+    Gdiplus::SolidBrush badgeBgBrush(pal.badgeBgColor);
     g.FillPath(&badgeBgBrush, &badgePath);
-    Gdiplus::Pen badgeBorderPen(badgeBorderColor, 1.0f);
+    Gdiplus::Pen badgeBorderPen(pal.badgeBorderColor, 1.0f);
     g.DrawPath(&badgeBorderPen, &badgePath);
 
     Gdiplus::FontFamily fontFamily(L"Segoe UI");
@@ -705,7 +729,7 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
       int pct = std::clamp(payload.volumePercent, 0, 100);
       Gdiplus::Font pctFont(&fontFamily, (Gdiplus::REAL)dpi * 14.5f / 72.0f,
                             Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-      Gdiplus::SolidBrush pctBrush(titleColor);
+      Gdiplus::SolidBrush pctBrush(pal.titleColor);
       Gdiplus::RectF pctRect(badgeX, badgeY + (Gdiplus::REAL)MulDiv(4, dpi, 96),
                              badgeW, (Gdiplus::REAL)MulDiv(28, dpi, 96));
       g.DrawString(payload.badgeText.c_str(), -1, &pctFont, pctRect, &badgeFmt,
@@ -720,8 +744,7 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
       Gdiplus::GraphicsPath trackPath;
       AddRoundedRectPath(trackPath, meterX, meterY, meterW, meterH,
                          meterH / 2.0f);
-      Gdiplus::SolidBrush trackBrush(light ? Gdiplus::Color(42, 0, 0, 0)
-                                           : Gdiplus::Color(46, 255, 255, 255));
+      Gdiplus::SolidBrush trackBrush(pal.trackColor);
       g.FillPath(&trackBrush, &trackPath);
 
       if (pct > 0) {
@@ -753,8 +776,8 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
     fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
     fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
-    Gdiplus::SolidBrush titleBrush(titleColor);
-    Gdiplus::SolidBrush subBrush(subColor);
+    Gdiplus::SolidBrush titleBrush(pal.titleColor);
+    Gdiplus::SolidBrush subBrush(pal.subColor);
 
     Gdiplus::RectF titleRect(textX, (Gdiplus::REAL)MulDiv(14, dpi, 96), textW,
                              (Gdiplus::REAL)MulDiv(22, dpi, 96));
