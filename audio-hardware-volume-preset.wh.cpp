@@ -53,11 +53,12 @@ hijacking your active playback device whenever an HDMI monitor, Type-C DAC, AUX
 jack, or Bluetooth headset connects, while still letting a temporarily
 disconnected preferred device reconnect cleanly.
 - **Windows-Native Mini-HUD Notification Pill (Toggleable, On by Default):**
-Selectable **Dark** or **Light** theme across all 4 screen corners with
-automatic Windows taskbar clearance, a bold volume `%` readout badge, and
-scenario colors: **Green** on connect, **Red** on disconnect, **Amber** on
-safety limit/ceiling clamp, and **Blue** when blocking unwanted output
-switches.
+Selectable **Dark**, **Light**, **Midnight Blue**, or **High Contrast** theme
+across all 4 screen corners. Bottom corners sit right above the taskbar when
+shown and align cleanly to the screen corner when the taskbar is hidden, with a
+bold volume `%` readout badge and scenario colors: **Green** on connect, **Red**
+on disconnect, **Amber** on safety limit/ceiling clamp, and **Blue** when
+blocking unwanted output switches.
 - **One-Click Device Detection & Smart Matching:** Scan connected playback
 devices in the background, copy suggested keywords (such as `AirPods`, `Sony`,
 `FiiO`, `DAC`) straight to your clipboard, and match rules automatically.
