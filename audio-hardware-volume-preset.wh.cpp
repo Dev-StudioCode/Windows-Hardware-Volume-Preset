@@ -133,10 +133,11 @@ Select](https://windhawk.net/mods/voicemeeter-auto-output-select)
     $description: 'Shows a compact notification pill in your chosen screen corner when a device connects, disconnects, hits a volume limit, or has an output switch blocked.'
   - theme: dark
     $name: 'Theme'
-    $description: 'Choose Dark theme or Light theme for the Mini-HUD notification pill.'
+    $description: 'Choose Dark, Light, or Midnight Blue visual styling for the Mini-HUD notification pill.'
     $options:
     - dark: Dark theme
     - light: Light theme
+    - midnight: Midnight Blue
   - durationMs: 1500
     $name: 'Display duration (ms)'
     $description: 'How long the notification pill stays visible before fading out (500 to 5000 ms).'
@@ -254,6 +255,7 @@ enum class HudCorner {
 enum class HudTheme {
   Dark,
   Light,
+  Midnight,
 };
 
 enum class HudAccent {
@@ -575,20 +577,32 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
   HudThemePalette p = {};
   bool light = (theme == HudTheme::Light);
 
-  if (light) {
+  switch (theme) {
+  case HudTheme::Light:
     p.bgColor = Gdiplus::Color(248, 250, 252, 255);
     p.borderColor = Gdiplus::Color(58, 0, 0, 0);
     p.borderWidth = 1.0f;
     p.titleColor = Gdiplus::Color(255, 20, 24, 33);
     p.subColor = Gdiplus::Color(255, 84, 96, 114);
     p.trackColor = Gdiplus::Color(42, 0, 0, 0);
-  } else {
+    break;
+  case HudTheme::Midnight:
+    p.bgColor = Gdiplus::Color(248, 15, 23, 42);
+    p.borderColor = Gdiplus::Color(86, 96, 165, 250);
+    p.borderWidth = 1.0f;
+    p.titleColor = Gdiplus::Color(255, 248, 250, 252);
+    p.subColor = Gdiplus::Color(255, 165, 184, 210);
+    p.trackColor = Gdiplus::Color(48, 148, 163, 184);
+    break;
+  case HudTheme::Dark:
+  default:
     p.bgColor = Gdiplus::Color(252, 0, 0, 0);
     p.borderColor = Gdiplus::Color(68, 255, 255, 255);
     p.borderWidth = 1.0f;
     p.titleColor = Gdiplus::Color(255, 255, 255, 255);
     p.subColor = Gdiplus::Color(255, 166, 176, 192);
     p.trackColor = Gdiplus::Color(46, 255, 255, 255);
+    break;
   }
 
   switch (accent) {
@@ -1276,8 +1290,13 @@ static void LoadSettings(bool settingsChanged) {
   g_showHudToast = Wh_GetIntSetting(L"miniHud.enabled");
   WindhawkUtils::StringSetting hudThemeSetting =
       WindhawkUtils::StringSetting::make(L"miniHud.theme");
-  g_hudTheme = (wcscmp(hudThemeSetting.get(), L"light") == 0) ? HudTheme::Light
-                                                              : HudTheme::Dark;
+  if (wcscmp(hudThemeSetting.get(), L"light") == 0) {
+    g_hudTheme = HudTheme::Light;
+  } else if (wcscmp(hudThemeSetting.get(), L"midnight") == 0) {
+    g_hudTheme = HudTheme::Midnight;
+  } else {
+    g_hudTheme = HudTheme::Dark;
+  }
   g_hudDurationMs =
       std::clamp(Wh_GetIntSetting(L"miniHud.durationMs"), 500, 5000);
 
