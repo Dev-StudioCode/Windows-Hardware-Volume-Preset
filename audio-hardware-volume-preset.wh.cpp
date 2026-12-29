@@ -133,11 +133,12 @@ Select](https://windhawk.net/mods/voicemeeter-auto-output-select)
     $description: 'Shows a compact notification pill in your chosen screen corner when a device connects, disconnects, hits a volume limit, or has an output switch blocked.'
   - theme: dark
     $name: 'Theme'
-    $description: 'Choose Dark, Light, or Midnight Blue visual styling for the Mini-HUD notification pill.'
+    $description: 'Choose Dark, Light, Midnight Blue, or High Contrast theme for the Mini-HUD notification pill.'
     $options:
     - dark: Dark theme
     - light: Light theme
     - midnight: Midnight Blue
+    - highContrast: High Contrast
   - durationMs: 1500
     $name: 'Display duration (ms)'
     $description: 'How long the notification pill stays visible before fading out (500 to 5000 ms).'
@@ -256,6 +257,7 @@ enum class HudTheme {
   Dark,
   Light,
   Midnight,
+  HighContrast,
 };
 
 enum class HudAccent {
@@ -594,6 +596,14 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
     p.subColor = Gdiplus::Color(255, 165, 184, 210);
     p.trackColor = Gdiplus::Color(48, 148, 163, 184);
     break;
+  case HudTheme::HighContrast:
+    p.bgColor = Gdiplus::Color(255, 0, 0, 0);
+    p.borderColor = Gdiplus::Color(255, 255, 255, 255);
+    p.borderWidth = 2.0f;
+    p.titleColor = Gdiplus::Color(255, 255, 255, 255);
+    p.subColor = Gdiplus::Color(255, 232, 238, 248);
+    p.trackColor = Gdiplus::Color(96, 255, 255, 255);
+    break;
   case HudTheme::Dark:
   default:
     p.bgColor = Gdiplus::Color(252, 0, 0, 0);
@@ -698,9 +708,11 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
     HudThemePalette pal = GetHudThemePalette(payload.theme, payload.accent);
 
     Gdiplus::REAL radius = (Gdiplus::REAL)MulDiv(12, dpi, 96);
+    Gdiplus::REAL cardInset = pal.borderWidth * 0.5f + 0.5f;
     Gdiplus::GraphicsPath cardPath;
-    AddRoundedRectPath(cardPath, 1.0f, 1.0f, (Gdiplus::REAL)(width - 2),
-                       (Gdiplus::REAL)(height - 2), radius);
+    AddRoundedRectPath(cardPath, cardInset, cardInset,
+                       (Gdiplus::REAL)width - cardInset * 2.0f,
+                       (Gdiplus::REAL)height - cardInset * 2.0f, radius);
 
     Gdiplus::SolidBrush bgBrush(pal.bgColor);
     g.FillPath(&bgBrush, &cardPath);
@@ -1294,6 +1306,8 @@ static void LoadSettings(bool settingsChanged) {
     g_hudTheme = HudTheme::Light;
   } else if (wcscmp(hudThemeSetting.get(), L"midnight") == 0) {
     g_hudTheme = HudTheme::Midnight;
+  } else if (wcscmp(hudThemeSetting.get(), L"highContrast") == 0) {
+    g_hudTheme = HudTheme::HighContrast;
   } else {
     g_hudTheme = HudTheme::Dark;
   }
