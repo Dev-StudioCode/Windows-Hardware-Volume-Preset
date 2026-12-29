@@ -2,7 +2,7 @@
 // @id              audio-hardware-volume-preset
 // @name            Safe Audio & Headphone Volume Guard
 // @description     Stop sudden Bluetooth, headphone & USB DAC volume blasts with auto limits, presets, and output switching lock
-// @version         1.7.0
+// @version         1.8.0
 // @author          Dev-StudioCode
 // @github          https://github.com/Dev-StudioCode
 // @homepage        https://github.com/Dev-StudioCode/Windows-Hardware-Volume-Preset
