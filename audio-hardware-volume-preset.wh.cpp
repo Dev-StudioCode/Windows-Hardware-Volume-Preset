@@ -478,11 +478,29 @@ struct HudWindowState {
   HBITMAP hBitmap;
   SIZE bmpSize;
   POINT dstPos;
+  int dpi;
   int phase; // 0=hidden, 1=fade-in, 2=hold, 3=fade-out
   ULONGLONG phaseStartTick;
   int holdMs;
+  HudToastPayload activePayload;
   std::deque<HudToastPayload> queue;
 };
+
+static int GetEffectiveWindowDpi(HWND hwnd) {
+  using GetDpiForWindow_t = UINT(WINAPI *)(HWND);
+  static GetDpiForWindow_t pGetDpiForWindow =
+      (GetDpiForWindow_t)(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),
+                                                "GetDpiForWindow");
+  int dpi = (hwnd && pGetDpiForWindow) ? (int)pGetDpiForWindow(hwnd) : 0;
+  if (dpi <= 0) {
+    HDC screenDC = GetDC(NULL);
+    if (screenDC) {
+      dpi = GetDeviceCaps(screenDC, LOGPIXELSX);
+      ReleaseDC(NULL, screenDC);
+    }
+  }
+  return (dpi > 0) ? dpi : 96;
+}
 
 static void AddRoundedRectPath(Gdiplus::GraphicsPath &path, Gdiplus::REAL x,
                                Gdiplus::REAL y, Gdiplus::REAL w,
@@ -785,17 +803,7 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
 static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
                                    SIZE *outSize, POINT *outPos) {
   HDC screenDC = GetDC(NULL);
-  using GetDpiForWindow_t = UINT(WINAPI *)(HWND);
-  static GetDpiForWindow_t pGetDpiForWindow =
-      (GetDpiForWindow_t)(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),
-                                                "GetDpiForWindow");
-  int dpi = (hwnd && pGetDpiForWindow) ? (int)pGetDpiForWindow(hwnd) : 0;
-  if (dpi <= 0 && screenDC) {
-    dpi = GetDeviceCaps(screenDC, LOGPIXELSX);
-  }
-  if (dpi <= 0) {
-    dpi = 96;
-  }
+  int dpi = GetEffectiveWindowDpi(hwnd);
 
   int width = MulDiv(364, dpi, 96);
   int height = MulDiv(74, dpi, 96);
@@ -1004,7 +1012,8 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
   return hBmp;
 }
 
-static void ApplyHudFrame(HWND hwnd, HudWindowState *state, BYTE alpha) {
+static void ApplyHudFrame(HWND hwnd, HudWindowState *state, BYTE alpha,
+                          int offsetY = 0) {
   if (!state || !state->hBitmap) {
     return;
   }
@@ -1014,19 +1023,41 @@ static void ApplyHudFrame(HWND hwnd, HudWindowState *state, BYTE alpha) {
   HGDIOBJ oldBmp = SelectObject(memDC, state->hBitmap);
 
   POINT ptSrc = {0, 0};
+  POINT ptDst = {state->dstPos.x, state->dstPos.y + offsetY};
   BLENDFUNCTION bf = {};
   bf.BlendOp = AC_SRC_OVER;
   bf.SourceConstantAlpha = alpha;
   bf.AlphaFormat = AC_SRC_ALPHA;
 
-  UpdateLayeredWindow(hwnd, screenDC, &state->dstPos, &state->bmpSize, memDC,
-                      &ptSrc, 0, &bf, ULW_ALPHA);
+  UpdateLayeredWindow(hwnd, screenDC, &ptDst, &state->bmpSize, memDC, &ptSrc, 0,
+                      &bf, ULW_ALPHA);
 
   SelectObject(memDC, oldBmp);
   DeleteDC(memDC);
   if (screenDC) {
     ReleaseDC(NULL, screenDC);
   }
+}
+
+static int ComputeHudSlideOffset(const HudWindowState *state, ULONGLONG elapsed,
+                                 bool entering) {
+  if (!state || !state->activePayload.coolAnimation) {
+    return 0;
+  }
+  int dirY = (state->activePayload.corner == HudCorner::TopLeft ||
+              state->activePayload.corner == HudCorner::TopRight)
+                 ? -1
+                 : 1;
+  int dpi = state->dpi > 0 ? state->dpi : 96;
+  if (entering) {
+    float t = std::clamp((float)elapsed / 240.0f, 0.0f, 1.0f);
+    float inv = 1.0f - t;
+    float ease = 1.0f - inv * inv * inv;
+    return (int)std::lround((1.0f - ease) * (float)MulDiv(16, dpi, 96)) * dirY;
+  }
+  float t = std::clamp((float)elapsed / 260.0f, 0.0f, 1.0f);
+  float ease = t * t;
+  return (int)std::lround(ease * (float)MulDiv(8, dpi, 96)) * dirY;
 }
 
 static void StartHudToastDisplay(HWND hwnd, HudWindowState *state,
@@ -1039,14 +1070,17 @@ static void StartHudToastDisplay(HWND hwnd, HudWindowState *state,
     DeleteObject(state->hBitmap);
     state->hBitmap = NULL;
   }
+  state->activePayload = payload;
+  state->dpi = GetEffectiveWindowDpi(hwnd);
   state->hBitmap =
       RenderHudPillBitmap(hwnd, payload, &state->bmpSize, &state->dstPos);
   state->holdMs = std::clamp(payload.durationMs, 500, 5000);
   if (state->hBitmap) {
     state->phase = 1;
     state->phaseStartTick = GetTickCount64();
-    ApplyHudFrame(hwnd, state, 25);
-    SetWindowPos(hwnd, HWND_TOPMOST, state->dstPos.x, state->dstPos.y,
+    int initOff = ComputeHudSlideOffset(state, 0, true);
+    ApplyHudFrame(hwnd, state, 25, initOff);
+    SetWindowPos(hwnd, HWND_TOPMOST, state->dstPos.x, state->dstPos.y + initOff,
                  state->bmpSize.cx, state->bmpSize.cy,
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
     SetTimer(hwnd, kHudAnimTimerId, 16, NULL);
@@ -1092,17 +1126,23 @@ static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
     }
 
     ULONGLONG elapsed = GetTickCount64() - state->phaseStartTick;
+    ULONGLONG inDur = state->activePayload.coolAnimation ? 240ULL : 150ULL;
+    ULONGLONG outDur = state->activePayload.coolAnimation ? 260ULL : 250ULL;
     if (state->phase == 1) {
-      // Fade in over 150ms, then switch to a one-shot hold timer
-      if (elapsed >= 150) {
+      // Fade/slide in, then switch to a one-shot hold timer
+      if (elapsed >= inDur) {
         KillTimer(hwnd, kHudAnimTimerId);
-        ApplyHudFrame(hwnd, state, 255);
+        ApplyHudFrame(hwnd, state, 255, 0);
         state->phase = 2;
         state->phaseStartTick = GetTickCount64();
         SetTimer(hwnd, kHudAnimTimerId, (UINT)state->holdMs, NULL);
       } else {
-        BYTE a = (BYTE)std::clamp((int)(elapsed * 255 / 150), 25, 255);
-        ApplyHudFrame(hwnd, state, a);
+        float t = std::clamp((float)elapsed / (float)inDur, 0.0f, 1.0f);
+        float ease =
+            state->activePayload.coolAnimation ? (1.0f - powf(1.0f - t, 3.0f)) : t;
+        BYTE a = (BYTE)std::clamp((int)std::lround(ease * 255.0f), 25, 255);
+        ApplyHudFrame(hwnd, state, a,
+                      ComputeHudSlideOffset(state, elapsed, true));
       }
     } else if (state->phase == 2) {
       KillTimer(hwnd, kHudAnimTimerId);
@@ -1110,8 +1150,7 @@ static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
       state->phaseStartTick = GetTickCount64();
       SetTimer(hwnd, kHudAnimTimerId, 16, NULL);
     } else if (state->phase == 3) {
-      // Fade out over 250ms
-      if (elapsed >= 250) {
+      if (elapsed >= outDur) {
         KillTimer(hwnd, kHudAnimTimerId);
         if (!state->queue.empty()) {
           HudToastPayload nextPayload = state->queue.front();
@@ -1122,8 +1161,9 @@ static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
           state->phase = 0;
         }
       } else {
-        BYTE a = (BYTE)std::clamp(255 - (int)(elapsed * 255 / 250), 0, 255);
-        ApplyHudFrame(hwnd, state, a);
+        BYTE a = (BYTE)std::clamp(255 - (int)(elapsed * 255 / outDur), 0, 255);
+        ApplyHudFrame(hwnd, state, a,
+                      ComputeHudSlideOffset(state, elapsed, false));
       }
     }
     return 0;
