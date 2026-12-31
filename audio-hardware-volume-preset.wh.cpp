@@ -163,6 +163,17 @@ Select](https://windhawk.net/mods/voicemeeter-auto-output-select)
   - taskbarWave: true
     $name: 'Taskbar liquid wave animation on plug-in'
     $description: 'Shows an animated green liquid soundwave overlay across the taskbar filling to the exact preset volume percentage when a device connects.'
+  - waveStyle: liquidWave
+    $name: 'Taskbar animation style'
+    $description: 'Visual style used for the taskbar animation overlay when an audio device connects.'
+    $options:
+    - liquidWave: Liquid Emerald Wave
+    - equalizer: Acoustic Spectrum Bars
+    - winterSnow: Winter Christmas Snowfall
+    - pulseBeam: AMOLED Pulse Beam
+    - rippleDrop: Sonar Ripple Rings
+    - auroraRibbon: Aurora Northern Ribbon
+    - particles: Stardust Sonic Particles
   - durationMs: 1500
     $name: 'Display duration (ms)'
     $description: 'How long the notification pill stays visible before fading out (500 to 5000 ms).'
@@ -176,6 +187,25 @@ Select](https://windhawk.net/mods/voicemeeter-auto-output-select)
     - topLeft: Top left
   $name: 'Mini-HUD Notification Pill'
   $description: 'Optional on-screen status pill with bold volume % and color-coded connect, disconnect, limit, and output-guard states.'
+
+- fullScreenAnim:
+  - enabled: false
+    $name: 'Enable Full-Screen Connect Animation'
+    $description: 'Displays a dramatic full-screen volume overlay on device connect and automatically pauses the Mini-HUD and taskbar wave to avoid overlap.'
+  - style: cinematicRing
+    $name: 'Full-screen animation style'
+    $description: 'Choose the full-screen visual showcase style displayed when an audio device connects.'
+    $options:
+    - cinematicRing: Sonic Shockwave Halo
+    - auroraCurtain: Aurora Borealis Curtain
+    - winterFrost: Winter Christmas Snowstorm
+    - amoledMinimal: AMOLED Minimalist Typography
+    - spectrumStage: Concert Spectrum Stage
+  - durationMs: 1800
+    $name: 'Full-screen display duration (ms)'
+    $description: 'How long the full-screen overlay stays active when a device connects (800 to 4000 ms).'
+  $name: 'Full-Screen Connect Animation'
+  $description: 'Optional full-screen overlay with bold percentage typography on connect; disables Mini-HUD and taskbar animations while active.'
 
 - deviceRules:
   - - name: ""
@@ -297,6 +327,24 @@ enum class HudTheme {
   WarmDusk,
 };
 
+enum class TaskbarWaveStyle {
+  LiquidWave,
+  Equalizer,
+  WinterSnow,
+  PulseBeam,
+  RippleDrop,
+  AuroraRibbon,
+  Particles,
+};
+
+enum class FullScreenAnimStyle {
+  CinematicRing,
+  AuroraCurtain,
+  WinterFrost,
+  AmoledMinimal,
+  SpectrumStage,
+};
+
 enum class HudAccent {
   ConnectedGreen,
   DisconnectedRed,
@@ -329,6 +377,11 @@ static BOOL g_liveCeilingLock = FALSE;
 static BOOL g_showHudToast = TRUE;
 static BOOL g_coolAnimation = TRUE;
 static BOOL g_taskbarWave = TRUE;
+static TaskbarWaveStyle g_taskbarWaveStyle = TaskbarWaveStyle::LiquidWave;
+static BOOL g_fullScreenAnim = FALSE;
+static FullScreenAnimStyle g_fullScreenAnimStyle =
+    FullScreenAnimStyle::CinematicRing;
+static int g_fullScreenDurationMs = 1800;
 static int g_hudDurationMs = 1500;
 static HudCorner g_hudCorner = HudCorner::BottomRight;
 static HudTheme g_hudTheme = HudTheme::Dark;
@@ -339,6 +392,7 @@ struct TaskbarWavePayload {
   int volumePercent;
   HudAccent accent;
   HudTheme theme;
+  TaskbarWaveStyle style;
 };
 
 // Mini-HUD & Taskbar Wave UI thread and layered window state
@@ -2089,6 +2143,7 @@ static void ShowTaskbarWaveNotification(const std::wstring &deviceName,
   AcquireSRWLockShared(&g_lock);
   BOOL enabled = g_taskbarWave;
   HudTheme theme = g_hudTheme;
+  TaskbarWaveStyle waveStyle = g_taskbarWaveStyle;
   ReleaseSRWLockShared(&g_lock);
 
   if (!enabled || volumePercent < 0) {
@@ -2104,7 +2159,7 @@ static void ShowTaskbarWaveNotification(const std::wstring &deviceName,
   }
 
   TaskbarWavePayload *payload =
-      new TaskbarWavePayload{deviceName, volumePercent, accent, theme};
+      new TaskbarWavePayload{deviceName, volumePercent, accent, theme, waveStyle};
   if (!PostMessageW(waveHwnd, WM_APP_SHOW_TASKBAR_WAVE, 0, (LPARAM)payload)) {
     delete payload;
   }
@@ -2328,6 +2383,40 @@ static void LoadSettings(bool settingsChanged) {
   g_showHudToast = Wh_GetIntSetting(L"miniHud.enabled");
   g_coolAnimation = Wh_GetIntSetting(L"miniHud.coolAnimation");
   g_taskbarWave = Wh_GetIntSetting(L"miniHud.taskbarWave");
+  WindhawkUtils::StringSetting waveStyleSetting =
+      WindhawkUtils::StringSetting::make(L"miniHud.waveStyle");
+  if (wcscmp(waveStyleSetting.get(), L"equalizer") == 0) {
+    g_taskbarWaveStyle = TaskbarWaveStyle::Equalizer;
+  } else if (wcscmp(waveStyleSetting.get(), L"winterSnow") == 0) {
+    g_taskbarWaveStyle = TaskbarWaveStyle::WinterSnow;
+  } else if (wcscmp(waveStyleSetting.get(), L"pulseBeam") == 0) {
+    g_taskbarWaveStyle = TaskbarWaveStyle::PulseBeam;
+  } else if (wcscmp(waveStyleSetting.get(), L"rippleDrop") == 0) {
+    g_taskbarWaveStyle = TaskbarWaveStyle::RippleDrop;
+  } else if (wcscmp(waveStyleSetting.get(), L"auroraRibbon") == 0) {
+    g_taskbarWaveStyle = TaskbarWaveStyle::AuroraRibbon;
+  } else if (wcscmp(waveStyleSetting.get(), L"particles") == 0) {
+    g_taskbarWaveStyle = TaskbarWaveStyle::Particles;
+  } else {
+    g_taskbarWaveStyle = TaskbarWaveStyle::LiquidWave;
+  }
+
+  g_fullScreenAnim = Wh_GetIntSetting(L"fullScreenAnim.enabled");
+  WindhawkUtils::StringSetting fullStyleSetting =
+      WindhawkUtils::StringSetting::make(L"fullScreenAnim.style");
+  if (wcscmp(fullStyleSetting.get(), L"auroraCurtain") == 0) {
+    g_fullScreenAnimStyle = FullScreenAnimStyle::AuroraCurtain;
+  } else if (wcscmp(fullStyleSetting.get(), L"winterFrost") == 0) {
+    g_fullScreenAnimStyle = FullScreenAnimStyle::WinterFrost;
+  } else if (wcscmp(fullStyleSetting.get(), L"amoledMinimal") == 0) {
+    g_fullScreenAnimStyle = FullScreenAnimStyle::AmoledMinimal;
+  } else if (wcscmp(fullStyleSetting.get(), L"spectrumStage") == 0) {
+    g_fullScreenAnimStyle = FullScreenAnimStyle::SpectrumStage;
+  } else {
+    g_fullScreenAnimStyle = FullScreenAnimStyle::CinematicRing;
+  }
+  g_fullScreenDurationMs =
+      std::clamp(Wh_GetIntSetting(L"fullScreenAnim.durationMs"), 800, 4000);
   WindhawkUtils::StringSetting hudThemeSetting =
       WindhawkUtils::StringSetting::make(L"miniHud.theme");
   if (wcscmp(hudThemeSetting.get(), L"light") == 0) {
