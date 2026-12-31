@@ -153,6 +153,10 @@ Select](https://windhawk.net/mods/voicemeeter-auto-output-select)
     - highContrast: High Contrast
     - christmas: Winter Christmas
     - amoled: AMOLED Pitch Black
+    - nord: Nord Polar Night
+    - cyberpunk: Cyber Neon
+    - crimsonRuby: Obsidian Crimson
+    - sunsetGold: Warm Amber Dusk
   - coolAnimation: true
     $name: 'Cool animations (Spring slide & live soundwave)'
     $description: 'Enables smooth spring slide-in/out motion, animated volume bar sweep, and subtle acoustic equalizer bars inside the Mini-HUD pill.'
@@ -287,6 +291,10 @@ enum class HudTheme {
   HighContrast,
   WinterChristmas,
   Amoled,
+  NordPolar,
+  CyberNeon,
+  ObsidianCrimson,
+  WarmDusk,
 };
 
 enum class HudAccent {
@@ -804,6 +812,52 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
     p.titleColor = Gdiplus::Color(255, 255, 255, 255);
     p.subColor = Gdiplus::Color(255, 178, 188, 204);
     p.trackColor = Gdiplus::Color(54, 255, 255, 255);
+    break;
+  case HudTheme::NordPolar:
+    p.cornerRadiusDip = 12;
+    p.bgTopColor = Gdiplus::Color(246, 46, 52, 64);
+    p.bgBottomColor = Gdiplus::Color(246, 36, 41, 51);
+    p.borderColor = Gdiplus::Color(125, 136, 192, 208);
+    p.innerRimColor = Gdiplus::Color(34, 216, 222, 233);
+    p.titleColor = Gdiplus::Color(255, 236, 239, 244);
+    p.subColor = Gdiplus::Color(255, 180, 196, 216);
+    p.trackColor = Gdiplus::Color(56, 136, 192, 208);
+    break;
+  case HudTheme::CyberNeon:
+    p.cornerRadiusDip = 8;
+    p.badgeRadiusDip = 6;
+    p.bgTopColor = Gdiplus::Color(248, 13, 8, 28);
+    p.bgBottomColor = Gdiplus::Color(250, 22, 9, 44);
+    p.borderColor = Gdiplus::Color(210, 217, 70, 239);
+    p.borderWidth = 1.3f;
+    p.innerRimColor = Gdiplus::Color(70, 34, 211, 238);
+    p.glossColor = Gdiplus::Color(28, 34, 211, 238);
+    p.titleColor = Gdiplus::Color(255, 244, 248, 255);
+    p.subColor = Gdiplus::Color(255, 165, 230, 248);
+    p.trackColor = Gdiplus::Color(60, 217, 70, 239);
+    break;
+  case HudTheme::ObsidianCrimson:
+    p.cornerRadiusDip = 12;
+    p.bgTopColor = Gdiplus::Color(248, 30, 10, 16);
+    p.bgBottomColor = Gdiplus::Color(248, 17, 5, 9);
+    p.borderColor = Gdiplus::Color(168, 251, 113, 133);
+    p.borderWidth = 1.2f;
+    p.innerRimColor = Gdiplus::Color(38, 253, 164, 175);
+    p.titleColor = Gdiplus::Color(255, 255, 241, 242);
+    p.subColor = Gdiplus::Color(255, 244, 186, 198);
+    p.trackColor = Gdiplus::Color(56, 251, 113, 133);
+    break;
+  case HudTheme::WarmDusk:
+    p.cornerRadiusDip = 13;
+    p.bgTopColor = Gdiplus::Color(248, 34, 21, 13);
+    p.bgBottomColor = Gdiplus::Color(248, 21, 12, 7);
+    p.borderColor = Gdiplus::Color(175, 245, 158, 11);
+    p.borderWidth = 1.2f;
+    p.innerRimColor = Gdiplus::Color(38, 253, 230, 138);
+    p.glossColor = Gdiplus::Color(24, 251, 191, 36);
+    p.titleColor = Gdiplus::Color(255, 255, 251, 235);
+    p.subColor = Gdiplus::Color(255, 235, 200, 150);
+    p.trackColor = Gdiplus::Color(58, 245, 158, 11);
     break;
   case HudTheme::Dark:
   default:
@@ -2298,6 +2352,14 @@ static void LoadSettings(bool settingsChanged) {
     g_hudTheme = HudTheme::WinterChristmas;
   } else if (wcscmp(hudThemeSetting.get(), L"amoled") == 0) {
     g_hudTheme = HudTheme::Amoled;
+  } else if (wcscmp(hudThemeSetting.get(), L"nord") == 0) {
+    g_hudTheme = HudTheme::NordPolar;
+  } else if (wcscmp(hudThemeSetting.get(), L"cyberpunk") == 0) {
+    g_hudTheme = HudTheme::CyberNeon;
+  } else if (wcscmp(hudThemeSetting.get(), L"crimsonRuby") == 0) {
+    g_hudTheme = HudTheme::ObsidianCrimson;
+  } else if (wcscmp(hudThemeSetting.get(), L"sunsetGold") == 0) {
+    g_hudTheme = HudTheme::WarmDusk;
   } else {
     g_hudTheme = HudTheme::Dark;
   }
