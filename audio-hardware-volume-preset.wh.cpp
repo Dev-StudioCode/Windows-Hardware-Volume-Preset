@@ -564,10 +564,26 @@ static POINT ComputeHudPos(HudCorner corner, int width, int height, int dpi) {
   return pos;
 }
 
+enum class HudSurfaceStyle {
+  Rounded,
+  SharpWin10,
+  AeroGlass,
+  Acrylic,
+  Frosted,
+};
+
 struct HudThemePalette {
-  Gdiplus::Color bgColor;
+  HudSurfaceStyle style;
+  int cornerRadiusDip;
+  int badgeRadiusDip;
+  bool barSquare;
+  Gdiplus::Color bgTopColor;
+  Gdiplus::Color bgBottomColor;
   Gdiplus::Color borderColor;
   Gdiplus::REAL borderWidth;
+  Gdiplus::Color innerRimColor;
+  Gdiplus::Color glossColor;
+  Gdiplus::Color ambientTint;
   Gdiplus::Color titleColor;
   Gdiplus::Color subColor;
   Gdiplus::Color trackColor;
@@ -578,27 +594,36 @@ struct HudThemePalette {
 
 static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
   HudThemePalette p = {};
+  p.style = HudSurfaceStyle::Rounded;
+  p.cornerRadiusDip = 12;
+  p.badgeRadiusDip = 9;
+  p.barSquare = false;
+  p.borderWidth = 1.0f;
+  p.innerRimColor = Gdiplus::Color(0, 0, 0, 0);
+  p.glossColor = Gdiplus::Color(0, 0, 0, 0);
+  p.ambientTint = Gdiplus::Color(0, 0, 0, 0);
   bool light = (theme == HudTheme::Light);
 
   switch (theme) {
   case HudTheme::Light:
-    p.bgColor = Gdiplus::Color(248, 250, 252, 255);
+    p.bgTopColor = Gdiplus::Color(250, 252, 253, 255);
+    p.bgBottomColor = Gdiplus::Color(246, 243, 246, 250);
     p.borderColor = Gdiplus::Color(58, 0, 0, 0);
-    p.borderWidth = 1.0f;
     p.titleColor = Gdiplus::Color(255, 20, 24, 33);
     p.subColor = Gdiplus::Color(255, 84, 96, 114);
     p.trackColor = Gdiplus::Color(42, 0, 0, 0);
     break;
   case HudTheme::Midnight:
-    p.bgColor = Gdiplus::Color(248, 15, 23, 42);
+    p.bgTopColor = Gdiplus::Color(248, 17, 26, 48);
+    p.bgBottomColor = Gdiplus::Color(248, 12, 18, 34);
     p.borderColor = Gdiplus::Color(86, 96, 165, 250);
-    p.borderWidth = 1.0f;
     p.titleColor = Gdiplus::Color(255, 248, 250, 252);
     p.subColor = Gdiplus::Color(255, 165, 184, 210);
     p.trackColor = Gdiplus::Color(48, 148, 163, 184);
     break;
   case HudTheme::HighContrast:
-    p.bgColor = Gdiplus::Color(255, 0, 0, 0);
+    p.bgTopColor = Gdiplus::Color(255, 0, 0, 0);
+    p.bgBottomColor = Gdiplus::Color(255, 0, 0, 0);
     p.borderColor = Gdiplus::Color(255, 255, 255, 255);
     p.borderWidth = 2.0f;
     p.titleColor = Gdiplus::Color(255, 255, 255, 255);
@@ -607,9 +632,9 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
     break;
   case HudTheme::Dark:
   default:
-    p.bgColor = Gdiplus::Color(252, 0, 0, 0);
+    p.bgTopColor = Gdiplus::Color(252, 0, 0, 0);
+    p.bgBottomColor = Gdiplus::Color(252, 0, 0, 0);
     p.borderColor = Gdiplus::Color(68, 255, 255, 255);
-    p.borderWidth = 1.0f;
     p.titleColor = Gdiplus::Color(255, 255, 255, 255);
     p.subColor = Gdiplus::Color(255, 166, 176, 192);
     p.trackColor = Gdiplus::Color(46, 255, 255, 255);
@@ -708,15 +733,66 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
 
     HudThemePalette pal = GetHudThemePalette(payload.theme, payload.accent);
 
-    Gdiplus::REAL radius = (Gdiplus::REAL)MulDiv(12, dpi, 96);
+    Gdiplus::REAL radius = (Gdiplus::REAL)MulDiv(pal.cornerRadiusDip, dpi, 96);
     Gdiplus::REAL cardInset = pal.borderWidth * 0.5f + 0.5f;
+    Gdiplus::REAL cardW = (Gdiplus::REAL)width - cardInset * 2.0f;
+    Gdiplus::REAL cardH = (Gdiplus::REAL)height - cardInset * 2.0f;
     Gdiplus::GraphicsPath cardPath;
-    AddRoundedRectPath(cardPath, cardInset, cardInset,
-                       (Gdiplus::REAL)width - cardInset * 2.0f,
-                       (Gdiplus::REAL)height - cardInset * 2.0f, radius);
+    AddRoundedRectPath(cardPath, cardInset, cardInset, cardW, cardH, radius);
 
-    Gdiplus::SolidBrush bgBrush(pal.bgColor);
+    Gdiplus::LinearGradientBrush bgBrush(
+        Gdiplus::PointF(0.0f, cardInset),
+        Gdiplus::PointF(0.0f, cardInset + cardH), pal.bgTopColor,
+        pal.bgBottomColor);
     g.FillPath(&bgBrush, &cardPath);
+
+    Gdiplus::GraphicsState savedClip = g.Save();
+    g.SetClip(&cardPath);
+
+    if (pal.ambientTint.GetA() > 0) {
+      Gdiplus::LinearGradientBrush glowBrush(
+          Gdiplus::PointF(cardInset, 0.0f),
+          Gdiplus::PointF(cardInset + cardW * 0.48f, 0.0f), pal.ambientTint,
+          Gdiplus::Color(0, pal.ambientTint.GetR(), pal.ambientTint.GetG(),
+                         pal.ambientTint.GetB()));
+      g.FillRectangle(&glowBrush, cardInset, cardInset, cardW * 0.5f, cardH);
+    }
+
+    if (pal.glossColor.GetA() > 0) {
+      if (pal.style == HudSurfaceStyle::AeroGlass) {
+        // Signature Windows 7 Aero glossy diagonal upper reflection band
+        Gdiplus::PointF glossPts[4] = {
+            {cardInset, cardInset},
+            {cardInset + cardW, cardInset},
+            {cardInset + cardW, cardInset + cardH * 0.36f},
+            {cardInset, cardInset + cardH * 0.52f},
+        };
+        Gdiplus::LinearGradientBrush shineBrush(
+            Gdiplus::PointF(0.0f, cardInset),
+            Gdiplus::PointF(0.0f, cardInset + cardH * 0.52f), pal.glossColor,
+            Gdiplus::Color(18, 255, 255, 255));
+        g.FillPolygon(&shineBrush, glossPts, 4);
+      } else {
+        Gdiplus::LinearGradientBrush sheenBrush(
+            Gdiplus::PointF(0.0f, cardInset),
+            Gdiplus::PointF(0.0f, cardInset + cardH * 0.45f), pal.glossColor,
+            Gdiplus::Color(0, 255, 255, 255));
+        g.FillRectangle(&sheenBrush, cardInset, cardInset, cardW,
+                        cardH * 0.45f);
+      }
+    }
+
+    g.Restore(savedClip);
+
+    if (pal.innerRimColor.GetA() > 0) {
+      Gdiplus::GraphicsPath innerPath;
+      Gdiplus::REAL rimOff = cardInset + 1.1f;
+      AddRoundedRectPath(
+          innerPath, rimOff, rimOff, (Gdiplus::REAL)width - rimOff * 2.0f,
+          (Gdiplus::REAL)height - rimOff * 2.0f, std::max(1.0f, radius - 1.0f));
+      Gdiplus::Pen rimPen(pal.innerRimColor, 1.0f);
+      g.DrawPath(&rimPen, &innerPath);
+    }
 
     Gdiplus::Pen borderPen(pal.borderColor, pal.borderWidth);
     g.DrawPath(&borderPen, &cardPath);
@@ -726,10 +802,14 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
     Gdiplus::REAL barY = (Gdiplus::REAL)MulDiv(14, dpi, 96);
     Gdiplus::REAL barW = (Gdiplus::REAL)MulDiv(4, dpi, 96);
     Gdiplus::REAL barH = (Gdiplus::REAL)(height - MulDiv(28, dpi, 96));
-    Gdiplus::GraphicsPath barPath;
-    AddRoundedRectPath(barPath, barX, barY, barW, barH, barW / 2.0f);
     Gdiplus::SolidBrush accentBrush(pal.accentColor);
-    g.FillPath(&accentBrush, &barPath);
+    if (pal.barSquare) {
+      g.FillRectangle(&accentBrush, barX, barY, barW, barH);
+    } else {
+      Gdiplus::GraphicsPath barPath;
+      AddRoundedRectPath(barPath, barX, barY, barW, barH, barW / 2.0f);
+      g.FillPath(&accentBrush, &barPath);
+    }
 
     // Right-side prominent volume % / status hero badge
     Gdiplus::REAL badgeW = (Gdiplus::REAL)MulDiv(84, dpi, 96);
@@ -737,7 +817,7 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
     Gdiplus::REAL badgeX =
         (Gdiplus::REAL)(width - MulDiv(12, dpi, 96)) - badgeW;
     Gdiplus::REAL badgeY = (Gdiplus::REAL)(height - badgeH) / 2.0f;
-    Gdiplus::REAL badgeRadius = (Gdiplus::REAL)MulDiv(9, dpi, 96);
+    Gdiplus::REAL badgeRadius = (Gdiplus::REAL)MulDiv(pal.badgeRadiusDip, dpi, 96);
 
     Gdiplus::GraphicsPath badgePath;
     AddRoundedRectPath(badgePath, badgeX, badgeY, badgeW, badgeH, badgeRadius);
