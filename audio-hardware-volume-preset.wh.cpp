@@ -1714,11 +1714,317 @@ static RECT ComputeTaskbarWaveBounds(int dpi) {
   return {monLeft, topY, monRight, topY + stripH};
 }
 
+struct WaveRenderContext {
+  int w;
+  int h;
+  int dpi;
+  float waveW;
+  float wavePhase;
+  float fAlpha;
+  bool isClamped;
+};
+
+static BYTE ScaleWaveAlpha(float baseAlpha, float fAlpha) {
+  return (BYTE)std::clamp((int)std::lround(baseAlpha * fAlpha), 0, 255);
+}
+
+static void DrawTaskbarLeadingPill(Gdiplus::Graphics &g,
+                                   const WaveRenderContext &ctx,
+                                   int displayPct,
+                                   const std::wstring &deviceName,
+                                   Gdiplus::Color bgBase,
+                                   Gdiplus::Color rimBase) {
+  Gdiplus::REAL pillW = (Gdiplus::REAL)MulDiv(174, ctx.dpi, 96);
+  Gdiplus::REAL pillH =
+      std::min<Gdiplus::REAL>((Gdiplus::REAL)MulDiv(26, ctx.dpi, 96),
+                              (Gdiplus::REAL)ctx.h - (Gdiplus::REAL)MulDiv(6, ctx.dpi, 96));
+  Gdiplus::REAL padX = (Gdiplus::REAL)MulDiv(10, ctx.dpi, 96);
+  Gdiplus::REAL pillX = std::clamp<Gdiplus::REAL>(
+      ctx.waveW - pillW * 0.5f, padX, (Gdiplus::REAL)ctx.w - pillW - padX);
+  Gdiplus::REAL pillY = ((Gdiplus::REAL)ctx.h - pillH) * 0.5f;
+
+  Gdiplus::GraphicsPath pillPath;
+  AddRoundedRectPath(pillPath, pillX, pillY, pillW, pillH, pillH * 0.5f);
+
+  Gdiplus::SolidBrush pillBg(
+      Gdiplus::Color(ScaleWaveAlpha((float)bgBase.GetA(), ctx.fAlpha),
+                     bgBase.GetR(), bgBase.GetG(), bgBase.GetB()));
+  g.FillPath(&pillBg, &pillPath);
+  Gdiplus::Pen pillRim(
+      Gdiplus::Color(ScaleWaveAlpha((float)rimBase.GetA(), ctx.fAlpha),
+                     rimBase.GetR(), rimBase.GetG(), rimBase.GetB()),
+      1.4f);
+  g.DrawPath(&pillRim, &pillPath);
+
+  std::wstring pillText =
+      std::to_wstring(displayPct) + L"%  \u00B7  " + deviceName;
+
+  Gdiplus::FontFamily fontFamily(L"Segoe UI");
+  Gdiplus::Font pillFont(&fontFamily, (Gdiplus::REAL)ctx.dpi * 9.5f / 72.0f,
+                         Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+  Gdiplus::SolidBrush textBrush(
+      Gdiplus::Color(ScaleWaveAlpha(255.0f, ctx.fAlpha), 245, 250, 255));
+  Gdiplus::StringFormat fmt;
+  fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
+  fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+  fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+  fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+  Gdiplus::RectF textRect(pillX + (Gdiplus::REAL)MulDiv(10, ctx.dpi, 96), pillY,
+                          pillW - (Gdiplus::REAL)MulDiv(20, ctx.dpi, 96),
+                          pillH);
+  g.DrawString(pillText.c_str(), -1, &pillFont, textRect, &fmt, &textBrush);
+}
+
+static void RenderLiquidWaveStyle(Gdiplus::Graphics &g,
+                                  const WaveRenderContext &ctx) {
+  // Subtle dark track across the full bar width so percentage length reads at a glance
+  Gdiplus::SolidBrush trackBg(
+      Gdiplus::Color(ScaleWaveAlpha(72.0f, ctx.fAlpha), 4, 12, 10));
+  g.FillRectangle(&trackBg, 0.0f, 0.0f, (Gdiplus::REAL)ctx.w,
+                  (Gdiplus::REAL)ctx.h);
+
+  BYTE topA = ScaleWaveAlpha(188.0f, ctx.fAlpha);
+  BYTE botA = ScaleWaveAlpha(96.0f, ctx.fAlpha);
+  BYTE crestA = ScaleWaveAlpha(240.0f, ctx.fAlpha);
+  BYTE foamA = ScaleWaveAlpha(95.0f, ctx.fAlpha);
+
+  Gdiplus::Color waveTop = ctx.isClamped ? Gdiplus::Color(topA, 255, 195, 40)
+                                         : Gdiplus::Color(topA, 28, 232, 134);
+  Gdiplus::Color waveBot = ctx.isClamped ? Gdiplus::Color(botA, 170, 96, 0)
+                                         : Gdiplus::Color(botA, 8, 124, 68);
+  Gdiplus::Color crestCol = ctx.isClamped
+                                ? Gdiplus::Color(crestA, 255, 240, 165)
+                                : Gdiplus::Color(crestA, 175, 255, 218);
+
+  const int steps = 64;
+  float baseLineY = (float)ctx.h * 0.30f;
+  float amp1 = (float)MulDiv(3, ctx.dpi, 96) + 0.5f;
+  float amp2 = (float)MulDiv(2, ctx.dpi, 96);
+  float amp3 = (float)MulDiv(1, ctx.dpi, 96);
+
+  std::vector<Gdiplus::PointF> crestPts;
+  std::vector<Gdiplus::PointF> foamPts;
+  crestPts.reserve(steps + 1);
+  foamPts.reserve(steps + 1);
+  for (int i = 0; i <= steps; i++) {
+    float u = (float)i / (float)steps;
+    float px = ctx.waveW * u;
+    float edgeTaper = 1.0f - powf(std::max(0.0f, (u - 0.86f) / 0.14f), 2.0f);
+    float py = baseLineY +
+               (amp1 * sinf(px * 0.030f - ctx.wavePhase) +
+                amp2 * sinf(px * 0.072f + ctx.wavePhase * 1.45f) +
+                amp3 * cosf(px * 0.12f - ctx.wavePhase * 2.1f)) *
+                   edgeTaper;
+    py = std::clamp<float>(py, 3.0f, (float)ctx.h - 4.0f);
+    crestPts.push_back(Gdiplus::PointF(px, py));
+    foamPts.push_back(Gdiplus::PointF(
+        px, std::clamp<float>(py + (float)MulDiv(4, ctx.dpi, 96), 4.0f,
+                              (float)ctx.h - 2.0f)));
+  }
+
+  std::vector<Gdiplus::PointF> polyPts = crestPts;
+  polyPts.push_back(Gdiplus::PointF(ctx.waveW, (float)ctx.h));
+  polyPts.push_back(Gdiplus::PointF(0.0f, (float)ctx.h));
+
+  Gdiplus::LinearGradientBrush waterBrush(
+      Gdiplus::PointF(0.0f, baseLineY - amp1),
+      Gdiplus::PointF(0.0f, (float)ctx.h), waveTop, waveBot);
+  g.FillPolygon(&waterBrush, polyPts.data(), (INT)polyPts.size());
+
+  Gdiplus::Pen foamPen(
+      ctx.isClamped ? Gdiplus::Color(foamA, 255, 228, 120)
+                    : Gdiplus::Color(foamA, 130, 255, 200),
+      1.2f);
+  g.DrawLines(&foamPen, foamPts.data(), (INT)foamPts.size());
+
+  Gdiplus::Pen crestPen(crestCol, (Gdiplus::REAL)MulDiv(2, ctx.dpi, 96));
+  g.DrawLines(&crestPen, crestPts.data(), (INT)crestPts.size());
+
+  // Leading-edge vertical glow line
+  Gdiplus::Pen edgeGlow(
+      Gdiplus::Color(ScaleWaveAlpha(140.0f, ctx.fAlpha), crestCol.GetR(),
+                     crestCol.GetG(), crestCol.GetB()),
+      (Gdiplus::REAL)MulDiv(2, ctx.dpi, 96));
+  g.DrawLine(&edgeGlow, ctx.waveW, crestPts.back().Y, ctx.waveW,
+             (Gdiplus::REAL)ctx.h);
+
+  Gdiplus::REAL eqStep = (Gdiplus::REAL)MulDiv(16, ctx.dpi, 96);
+  Gdiplus::REAL eqBarW = (Gdiplus::REAL)MulDiv(3, ctx.dpi, 96);
+  BYTE eqA = ScaleWaveAlpha(145.0f, ctx.fAlpha);
+  Gdiplus::SolidBrush eqBrush(ctx.isClamped
+                                  ? Gdiplus::Color(eqA, 255, 234, 135)
+                                  : Gdiplus::Color(eqA, 160, 255, 208));
+  for (Gdiplus::REAL bx = (Gdiplus::REAL)MulDiv(14, ctx.dpi, 96);
+       bx < ctx.waveW - (Gdiplus::REAL)MulDiv(12, ctx.dpi, 96); bx += eqStep) {
+    float pulse = 0.5f + 0.5f * sinf(ctx.wavePhase * 1.65f + bx * 0.045f);
+    Gdiplus::REAL maxBarH = (Gdiplus::REAL)ctx.h * 0.42f;
+    Gdiplus::REAL bh = (Gdiplus::REAL)MulDiv(4, ctx.dpi, 96) + maxBarH * pulse;
+    Gdiplus::REAL by =
+        (Gdiplus::REAL)ctx.h - bh - (Gdiplus::REAL)MulDiv(4, ctx.dpi, 96);
+    Gdiplus::GraphicsPath eqPath;
+    AddRoundedRectPath(eqPath, bx, by, eqBarW, bh, eqBarW * 0.5f);
+    g.FillPath(&eqBrush, &eqPath);
+  }
+}
+
+static void RenderEqualizerStyle(Gdiplus::Graphics &g,
+                                 const WaveRenderContext &ctx) {
+  Gdiplus::SolidBrush bg(
+      Gdiplus::Color(ScaleWaveAlpha(110.0f, ctx.fAlpha), 10, 14, 22));
+  g.FillRectangle(&bg, 0.0f, 0.0f, (Gdiplus::REAL)ctx.w,
+                  (Gdiplus::REAL)ctx.h);
+
+  Gdiplus::REAL step = (Gdiplus::REAL)MulDiv(10, ctx.dpi, 96);
+  Gdiplus::REAL barW = (Gdiplus::REAL)MulDiv(5, ctx.dpi, 96);
+  Gdiplus::REAL basePad = (Gdiplus::REAL)MulDiv(4, ctx.dpi, 96);
+  Gdiplus::REAL capH = (Gdiplus::REAL)MulDiv(2, ctx.dpi, 96);
+
+  Gdiplus::Color barTop =
+      ctx.isClamped ? Gdiplus::Color(ScaleWaveAlpha(235.0f, ctx.fAlpha), 255, 195, 40)
+                    : Gdiplus::Color(ScaleWaveAlpha(235.0f, ctx.fAlpha), 56, 189, 248);
+  Gdiplus::Color barBot =
+      ctx.isClamped ? Gdiplus::Color(ScaleWaveAlpha(185.0f, ctx.fAlpha), 217, 119, 6)
+                    : Gdiplus::Color(ScaleWaveAlpha(185.0f, ctx.fAlpha), 34, 197, 94);
+  Gdiplus::SolidBrush capBrush(
+      Gdiplus::Color(ScaleWaveAlpha(255.0f, ctx.fAlpha), 245, 250, 255));
+  Gdiplus::SolidBrush dimBrush(
+      Gdiplus::Color(ScaleWaveAlpha(65.0f, ctx.fAlpha), 148, 163, 184));
+
+  for (Gdiplus::REAL bx = (Gdiplus::REAL)MulDiv(8, ctx.dpi, 96);
+       bx < (Gdiplus::REAL)ctx.w - barW; bx += step) {
+    if (bx <= ctx.waveW) {
+      float norm = 0.45f + 0.55f * (0.5f + 0.5f * sinf(ctx.wavePhase * 2.1f + bx * 0.055f));
+      Gdiplus::REAL maxH = (Gdiplus::REAL)ctx.h - (Gdiplus::REAL)MulDiv(10, ctx.dpi, 96);
+      Gdiplus::REAL bh = std::max<Gdiplus::REAL>((Gdiplus::REAL)MulDiv(5, ctx.dpi, 96),
+                                                 maxH * norm);
+      Gdiplus::REAL by = (Gdiplus::REAL)ctx.h - basePad - bh;
+      Gdiplus::LinearGradientBrush br(Gdiplus::PointF(bx, by),
+                                      Gdiplus::PointF(bx, by + bh), barTop,
+                                      barBot);
+      Gdiplus::GraphicsPath bp;
+      AddRoundedRectPath(bp, bx, by, barW, bh, barW * 0.4f);
+      g.FillPath(&br, &bp);
+      g.FillRectangle(&capBrush, bx,
+                      std::max<Gdiplus::REAL>(2.0f, by - capH - 2.0f), barW,
+                      capH);
+    } else {
+      Gdiplus::REAL idleH = (Gdiplus::REAL)MulDiv(4, ctx.dpi, 96);
+      g.FillRectangle(&dimBrush, bx,
+                      (Gdiplus::REAL)ctx.h - basePad - idleH, barW, idleH);
+    }
+  }
+}
+
+static void RenderWinterSnowStyle(Gdiplus::Graphics &g,
+                                  const WaveRenderContext &ctx) {
+  Gdiplus::SolidBrush nightBg(
+      Gdiplus::Color(ScaleWaveAlpha(128.0f, ctx.fAlpha), 6, 20, 16));
+  g.FillRectangle(&nightBg, 0.0f, 0.0f, (Gdiplus::REAL)ctx.w,
+                  (Gdiplus::REAL)ctx.h);
+
+  Gdiplus::LinearGradientBrush pineGrad(
+      Gdiplus::PointF(0.0f, 0.0f), Gdiplus::PointF(ctx.waveW, 0.0f),
+      Gdiplus::Color(ScaleWaveAlpha(205.0f, ctx.fAlpha), 16, 68, 44),
+      Gdiplus::Color(ScaleWaveAlpha(190.0f, ctx.fAlpha), 140, 28, 38));
+  g.FillRectangle(&pineGrad, 0.0f, 0.0f, ctx.waveW, (Gdiplus::REAL)ctx.h);
+
+  // Scalloped snowbank floor + falling snowflakes + golden fairy lights
+  const int steps = 54;
+  float driftBase = (float)ctx.h * 0.56f;
+  std::vector<Gdiplus::PointF> snowPts;
+  snowPts.reserve(steps + 3);
+  for (int i = 0; i <= steps; i++) {
+    float u = (float)i / (float)steps;
+    float px = ctx.waveW * u;
+    float py = driftBase + (float)MulDiv(3, ctx.dpi, 96) *
+                               sinf(px * 0.028f + ctx.wavePhase * 0.5f);
+    snowPts.push_back(Gdiplus::PointF(px, py));
+  }
+  snowPts.push_back(Gdiplus::PointF(ctx.waveW, (float)ctx.h));
+  snowPts.push_back(Gdiplus::PointF(0.0f, (float)ctx.h));
+
+  Gdiplus::LinearGradientBrush snowBrush(
+      Gdiplus::PointF(0.0f, driftBase - 4.0f),
+      Gdiplus::PointF(0.0f, (float)ctx.h),
+      Gdiplus::Color(ScaleWaveAlpha(220.0f, ctx.fAlpha), 240, 248, 255),
+      Gdiplus::Color(ScaleWaveAlpha(140.0f, ctx.fAlpha), 186, 224, 248));
+  g.FillPolygon(&snowBrush, snowPts.data(), (INT)snowPts.size());
+
+  Gdiplus::REAL lightStep = (Gdiplus::REAL)MulDiv(28, ctx.dpi, 96);
+  int idx = 0;
+  for (Gdiplus::REAL lx = (Gdiplus::REAL)MulDiv(16, ctx.dpi, 96);
+       lx < ctx.waveW - (Gdiplus::REAL)MulDiv(8, ctx.dpi, 96);
+       lx += lightStep, idx++) {
+    float glow = 0.65f + 0.35f * sinf(ctx.wavePhase * 2.2f + (float)idx * 1.4f);
+    BYTE ga = ScaleWaveAlpha(235.0f * glow, ctx.fAlpha);
+    Gdiplus::Color bulbCol = (idx % 3 == 0)
+                                 ? Gdiplus::Color(ga, 246, 196, 83)
+                                 : ((idx % 3 == 1)
+                                        ? Gdiplus::Color(ga, 248, 81, 73)
+                                        : Gdiplus::Color(ga, 110, 240, 175));
+    Gdiplus::REAL r = (Gdiplus::REAL)MulDiv(3, ctx.dpi, 96);
+    Gdiplus::REAL ly = (Gdiplus::REAL)MulDiv(7, ctx.dpi, 96) +
+                       2.5f * sinf((float)idx * 1.2f);
+    Gdiplus::SolidBrush bulbBrush(bulbCol);
+    g.FillEllipse(&bulbBrush, lx - r, ly - r, r * 2.0f, r * 2.0f);
+  }
+
+  // Falling snowflakes across the active ribbon
+  Gdiplus::SolidBrush flakeBrush(
+      Gdiplus::Color(ScaleWaveAlpha(230.0f, ctx.fAlpha), 255, 255, 255));
+  for (int f = 0; f < 18; f++) {
+    float fx = fmodf(((float)f * 73.0f + ctx.wavePhase * 12.0f),
+                     std::max(40.0f, ctx.waveW));
+    float fy =
+        fmodf(((float)f * 11.0f + ctx.wavePhase * 24.0f), (float)ctx.h);
+    Gdiplus::REAL fr = (Gdiplus::REAL)MulDiv((f % 2 == 0) ? 2 : 1, ctx.dpi, 96);
+    g.FillEllipse(&flakeBrush, fx, fy, fr * 2.0f, fr * 2.0f);
+  }
+}
+
+static void RenderPulseBeamStyle(Gdiplus::Graphics &g,
+                                 const WaveRenderContext &ctx) {
+  // Pitch-black AMOLED ribbon with high-contrast laser beam & 5% tick marks
+  Gdiplus::SolidBrush pitchBg(
+      Gdiplus::Color(ScaleWaveAlpha(246.0f, ctx.fAlpha), 0, 0, 0));
+  g.FillRectangle(&pitchBg, 0.0f, 0.0f, (Gdiplus::REAL)ctx.w,
+                  (Gdiplus::REAL)ctx.h);
+
+  Gdiplus::Color beamCol =
+      ctx.isClamped ? Gdiplus::Color(ScaleWaveAlpha(255.0f, ctx.fAlpha), 255, 195, 0)
+                    : Gdiplus::Color(ScaleWaveAlpha(255.0f, ctx.fAlpha), 0, 232, 255);
+  Gdiplus::Color haloCol =
+      ctx.isClamped ? Gdiplus::Color(ScaleWaveAlpha(80.0f, ctx.fAlpha), 255, 195, 0)
+                    : Gdiplus::Color(ScaleWaveAlpha(80.0f, ctx.fAlpha), 0, 232, 255);
+
+  Gdiplus::REAL cy = (Gdiplus::REAL)ctx.h * 0.5f;
+  Gdiplus::REAL haloH = (Gdiplus::REAL)MulDiv(10, ctx.dpi, 96);
+  Gdiplus::SolidBrush haloBrush(haloCol);
+  g.FillRectangle(&haloBrush, 0.0f, cy - haloH * 0.5f, ctx.waveW, haloH);
+
+  Gdiplus::REAL coreH = (Gdiplus::REAL)MulDiv(3, ctx.dpi, 96);
+  Gdiplus::SolidBrush beamBrush(beamCol);
+  g.FillRectangle(&beamBrush, 0.0f, cy - coreH * 0.5f, ctx.waveW, coreH);
+
+  // Subtle calibration ticks along bottom every 5%
+  Gdiplus::Pen tickPen(
+      Gdiplus::Color(ScaleWaveAlpha(95.0f, ctx.fAlpha), 255, 255, 255), 1.0f);
+  for (int t = 1; t < 20; t++) {
+    Gdiplus::REAL tx = (Gdiplus::REAL)ctx.w * ((float)t / 20.0f);
+    Gdiplus::REAL th = (Gdiplus::REAL)MulDiv((t % 5 == 0) ? 7 : 4, ctx.dpi, 96);
+    g.DrawLine(&tickPen, tx, (Gdiplus::REAL)ctx.h - th, tx,
+               (Gdiplus::REAL)ctx.h);
+  }
+}
+
 static HBITMAP RenderTaskbarWaveBitmap(const TaskbarWaveState *state,
                                        float surgeT, float wavePhase,
                                        float overallFade) {
   int w = (int)(state->bounds.right - state->bounds.left);
-  int h = (int)(state->bounds.bottom - state->bounds.top);
+  int h = (int)(state->bounds.top < state->bounds.bottom
+                    ? (state->bounds.bottom - state->bounds.top)
+                    : 0);
   if (w <= 0 || h <= 0) {
     return NULL;
   }
@@ -1762,119 +2068,43 @@ static HBITMAP RenderTaskbarWaveBitmap(const TaskbarWaveState *state,
     float currentPct = (float)targetPct * easedSurge;
     float waveW = std::clamp<float>((float)w * (currentPct / 100.0f),
                                     (float)MulDiv(18, dpi, 96), (float)w);
-
-    // Emerald liquid green / aqua wave on connect; warm amber highlight if safety clamped
     bool isClamped = (state->payload.accent == HudAccent::LimitAmber);
-    BYTE topA = (BYTE)std::lround(178.0f * fAlpha);
-    BYTE botA = (BYTE)std::lround(88.0f * fAlpha);
-    BYTE crestA = (BYTE)std::lround(235.0f * fAlpha);
 
-    Gdiplus::Color waveTopColor = isClamped
-                                      ? Gdiplus::Color(topA, 255, 195, 40)
-                                      : Gdiplus::Color(topA, 32, 232, 128);
-    Gdiplus::Color waveBotColor = isClamped
-                                      ? Gdiplus::Color(botA, 180, 110, 0)
-                                      : Gdiplus::Color(botA, 10, 130, 72);
-    Gdiplus::Color crestColor = isClamped
-                                    ? Gdiplus::Color(crestA, 255, 236, 150)
-                                    : Gdiplus::Color(crestA, 165, 255, 210);
+    WaveRenderContext ctx = {w, h, dpi, waveW, wavePhase, fAlpha, isClamped};
+    Gdiplus::Color pillBg(235, 8, 14, 18);
+    Gdiplus::Color pillRim = isClamped ? Gdiplus::Color(225, 255, 195, 40)
+                                       : Gdiplus::Color(225, 63, 215, 110);
 
-    // Build dual-harmonic liquid water / soundwave polygon across [0..waveW]
-    const int steps = 56;
-    float baseLineY = (float)h * 0.34f;
-    float amp1 = (float)MulDiv(4, dpi, 96);
-    float amp2 = (float)MulDiv(2, dpi, 96);
-
-    std::vector<Gdiplus::PointF> crestPts;
-    crestPts.reserve(steps + 1);
-    for (int i = 0; i <= steps; i++) {
-      float u = (float)i / (float)steps;
-      float px = waveW * u;
-      float edgeTaper = 1.0f - powf(std::max(0.0f, (u - 0.85f) / 0.15f), 2.0f);
-      float py = baseLineY +
-                 (amp1 * sinf(px * 0.032f - wavePhase) +
-                  amp2 * sinf(px * 0.078f + wavePhase * 1.45f)) *
-                     edgeTaper;
-      py = std::clamp<float>(py, 3.0f, (float)h - 4.0f);
-      crestPts.push_back(Gdiplus::PointF(px, py));
+    switch (state->payload.style) {
+    case TaskbarWaveStyle::Equalizer:
+      RenderEqualizerStyle(g, ctx);
+      if (!isClamped) {
+        pillRim = Gdiplus::Color(225, 56, 189, 248);
+      }
+      break;
+    case TaskbarWaveStyle::WinterSnow:
+      RenderWinterSnowStyle(g, ctx);
+      pillBg = Gdiplus::Color(238, 10, 32, 22);
+      pillRim = Gdiplus::Color(235, 246, 196, 83);
+      break;
+    case TaskbarWaveStyle::PulseBeam:
+      RenderPulseBeamStyle(g, ctx);
+      pillBg = Gdiplus::Color(250, 0, 0, 0);
+      if (!isClamped) {
+        pillRim = Gdiplus::Color(235, 0, 232, 255);
+      }
+      break;
+    case TaskbarWaveStyle::LiquidWave:
+    default:
+      RenderLiquidWaveStyle(g, ctx);
+      break;
     }
 
-    std::vector<Gdiplus::PointF> polyPts = crestPts;
-    polyPts.push_back(Gdiplus::PointF(waveW, (float)h));
-    polyPts.push_back(Gdiplus::PointF(0.0f, (float)h));
-
-    Gdiplus::LinearGradientBrush waterBrush(
-        Gdiplus::PointF(0.0f, baseLineY - amp1),
-        Gdiplus::PointF(0.0f, (float)h), waveTopColor, waveBotColor);
-    g.FillPolygon(&waterBrush, polyPts.data(), (INT)polyPts.size());
-
-    // Luminous top water/sound crest line
-    Gdiplus::Pen crestPen(crestColor, (Gdiplus::REAL)MulDiv(2, dpi, 96));
-    g.DrawLines(&crestPen, crestPts.data(), (INT)crestPts.size());
-
-    // Shimmering vertical acoustic soundwave bars inside the filled zone
-    Gdiplus::REAL eqStep = (Gdiplus::REAL)MulDiv(16, dpi, 96);
-    Gdiplus::REAL eqBarW = (Gdiplus::REAL)MulDiv(3, dpi, 96);
-    BYTE eqA = (BYTE)std::lround(150.0f * fAlpha);
-    Gdiplus::SolidBrush eqBrush(isClamped
-                                    ? Gdiplus::Color(eqA, 255, 232, 130)
-                                    : Gdiplus::Color(eqA, 150, 255, 200));
-    for (Gdiplus::REAL bx = (Gdiplus::REAL)MulDiv(14, dpi, 96);
-         bx < waveW - (Gdiplus::REAL)MulDiv(14, dpi, 96); bx += eqStep) {
-      float pulse = 0.5f + 0.5f * sinf(wavePhase * 1.65f + bx * 0.045f);
-      Gdiplus::REAL maxBarH = (Gdiplus::REAL)h * 0.44f;
-      Gdiplus::REAL bh = (Gdiplus::REAL)MulDiv(5, dpi, 96) + maxBarH * pulse;
-      Gdiplus::REAL by = (Gdiplus::REAL)h - bh - (Gdiplus::REAL)MulDiv(5, dpi, 96);
-      Gdiplus::GraphicsPath eqPath;
-      AddRoundedRectPath(eqPath, bx, by, eqBarW, bh, eqBarW * 0.5f);
-      g.FillPath(&eqBrush, &eqPath);
-    }
-
-    // Glowing exact-% pill anchored at the leading wave front
-    Gdiplus::REAL pillW = (Gdiplus::REAL)MulDiv(168, dpi, 96);
-    Gdiplus::REAL pillH =
-        std::min<Gdiplus::REAL>((Gdiplus::REAL)MulDiv(28, dpi, 96),
-                                (Gdiplus::REAL)h - (Gdiplus::REAL)MulDiv(8, dpi, 96));
-    Gdiplus::REAL padX = (Gdiplus::REAL)MulDiv(10, dpi, 96);
-    Gdiplus::REAL pillX = std::clamp<Gdiplus::REAL>(
-        waveW - pillW * 0.5f, padX, (Gdiplus::REAL)w - pillW - padX);
-    Gdiplus::REAL pillY = ((Gdiplus::REAL)h - pillH) * 0.5f;
-
-    Gdiplus::GraphicsPath pillPath;
-    AddRoundedRectPath(pillPath, pillX, pillY, pillW, pillH, pillH * 0.5f);
-
-    BYTE pillBgA = (BYTE)std::lround(235.0f * fAlpha);
-    BYTE pillRimA = (BYTE)std::lround(220.0f * fAlpha);
-    Gdiplus::SolidBrush pillBg(Gdiplus::Color(pillBgA, 8, 14, 18));
-    g.FillPath(&pillBg, &pillPath);
-    Gdiplus::Pen pillRim(isClamped
-                             ? Gdiplus::Color(pillRimA, 255, 195, 40)
-                             : Gdiplus::Color(pillRimA, 63, 215, 110),
-                         1.4f);
-    g.DrawPath(&pillRim, &pillPath);
-
-    std::wstring badgeLabel =
-        std::to_wstring((int)std::lround(currentPct)) + L"%";
-    if (tClamp >= 0.999f) {
-      badgeLabel = std::to_wstring(targetPct) + L"%";
-    }
-    std::wstring pillText =
-        badgeLabel + L"  \u00B7  " + state->payload.deviceName;
-
-    Gdiplus::FontFamily fontFamily(L"Segoe UI");
-    Gdiplus::Font pillFont(&fontFamily, (Gdiplus::REAL)dpi * 9.5f / 72.0f,
-                           Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    Gdiplus::SolidBrush textBrush(
-        Gdiplus::Color((BYTE)std::lround(255.0f * fAlpha), 245, 250, 255));
-    Gdiplus::StringFormat fmt;
-    fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
-    fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-    fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
-    fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-
-    Gdiplus::RectF textRect(pillX + (Gdiplus::REAL)MulDiv(10, dpi, 96), pillY,
-                            pillW - (Gdiplus::REAL)MulDiv(20, dpi, 96), pillH);
-    g.DrawString(pillText.c_str(), -1, &pillFont, textRect, &fmt, &textBrush);
+    int displayPct = (tClamp >= 0.999f)
+                         ? targetPct
+                         : std::clamp((int)std::lround(currentPct), 0, 100);
+    DrawTaskbarLeadingPill(g, ctx, displayPct, state->payload.deviceName,
+                           pillBg, pillRim);
   }
 
   SelectObject(memDC, oldBmp);
