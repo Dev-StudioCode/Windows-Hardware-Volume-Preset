@@ -53,17 +53,25 @@ hijacking your active playback device whenever an HDMI monitor, Type-C DAC, AUX
 jack, or Bluetooth headset connects, while still letting a temporarily
 disconnected preferred device reconnect cleanly.
 - **Windows-Native Mini-HUD Notification Pill (Toggleable, On by Default):**
-Choose from 10 crafted themes (**Dark**, **Light**, **Windows 11 Mica**,
+Choose from 16 crafted themes (**Dark**, **Light**, **Windows 11 Mica**,
 **Windows 10 Sharp**, **Windows 7 Aero Glass**, **Dark Acrylic**, **Frosted Ice
-Glass**, **Smoked Glass**, **Midnight Blue**, **High Contrast**) across all 4
-screen corners. Bottom corners sit right above the taskbar when shown and align
-cleanly to the screen corner when the taskbar is hidden, with spring motion,
-volume `%` sweep + acoustic equalizer bars, and scenario colors (**Green** on
-connect, **Red** on disconnect, **Amber** on safety limit/ceiling clamp, and
-**Blue** when blocking unwanted output switches).
-- **Taskbar Liquid Soundwave on Plug-In:** When a playback device connects, an
-animated click-through emerald green liquid wave and equalizer ribbon surges
-across the taskbar to the exact preset percentage badge (`miniHud.taskbarWave`).
+Glass**, **Smoked Glass**, **Midnight Blue**, **High Contrast**, **Winter
+Christmas**, **AMOLED Pitch Black**, **Nord Polar Night**, **Cyber Neon**,
+**Obsidian Crimson**, **Warm Amber Dusk**) across all 4 screen corners. Rapid
+back-to-back device events crossfade smoothly in place without blinking, bottom
+corners lift above active taskbar animations when hidden, and scenario colors
+adapt automatically (**Green** on connect, **Red** on disconnect, **Amber** on
+safety limit/ceiling clamp, and **Blue** when blocking unwanted output switches).
+- **7 Taskbar Animation Styles on Plug-In (`miniHud.waveStyle`):** Choose from
+**Liquid Emerald Wave**, **Acoustic Spectrum Bars**, **Winter Christmas
+Snowfall**, **AMOLED Pulse Beam**, **Sonar Ripple Rings**, **Aurora Northern
+Ribbon**, or **Stardust Sonic Particles** surging across the taskbar to your
+preset percentage badge.
+- **Full-Screen Connect Animation Overlay (`fullScreenAnim.enabled`, Off by Default):**
+Enable an optional click-through full-screen volume showcase (**Sonic
+Shockwave Halo**, **Aurora Borealis Curtain**, **Winter Christmas Snowstorm**,
+**AMOLED Minimalist Typography**, or **Concert Spectrum Stage**) that pauses
+the Mini-HUD and taskbar animations while enabled to prevent visual overlap.
 - **One-Click Device Detection & Smart Matching:** Scan connected playback
 devices in the background, copy suggested keywords (such as `AirPods`, `Sony`,
 `FiiO`, `DAC`) straight to your clipboard, and match rules automatically.
