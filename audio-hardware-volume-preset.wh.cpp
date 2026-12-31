@@ -2018,6 +2018,131 @@ static void RenderPulseBeamStyle(Gdiplus::Graphics &g,
   }
 }
 
+static void RenderRippleDropStyle(Gdiplus::Graphics &g,
+                                  const WaveRenderContext &ctx) {
+  Gdiplus::SolidBrush trackBg(
+      Gdiplus::Color(ScaleWaveAlpha(96.0f, ctx.fAlpha), 6, 16, 28));
+  g.FillRectangle(&trackBg, 0.0f, 0.0f, (Gdiplus::REAL)ctx.w,
+                  (Gdiplus::REAL)ctx.h);
+
+  Gdiplus::Color coreCol =
+      ctx.isClamped ? Gdiplus::Color(ScaleWaveAlpha(190.0f, ctx.fAlpha), 255, 195, 40)
+                    : Gdiplus::Color(ScaleWaveAlpha(190.0f, ctx.fAlpha), 56, 189, 248);
+  Gdiplus::Color fadeCol =
+      ctx.isClamped ? Gdiplus::Color(ScaleWaveAlpha(45.0f, ctx.fAlpha), 255, 140, 0)
+                    : Gdiplus::Color(ScaleWaveAlpha(45.0f, ctx.fAlpha), 14, 116, 144);
+  Gdiplus::LinearGradientBrush bandBrush(Gdiplus::PointF(0.0f, 0.0f),
+                                         Gdiplus::PointF(ctx.waveW, 0.0f),
+                                         fadeCol, coreCol);
+  g.FillRectangle(&bandBrush, 0.0f, 0.0f, ctx.waveW, (Gdiplus::REAL)ctx.h);
+
+  // Expanding concentric sonar rings radiating from the leading wave front
+  Gdiplus::REAL cy = (Gdiplus::REAL)ctx.h * 0.5f;
+  for (int r = 0; r < 4; r++) {
+    float phaseFrac = fmodf(ctx.wavePhase * 0.38f + (float)r * 0.25f, 1.0f);
+    Gdiplus::REAL rad =
+        (Gdiplus::REAL)MulDiv(12, ctx.dpi, 96) +
+        phaseFrac * (Gdiplus::REAL)MulDiv(96, ctx.dpi, 96);
+    BYTE ra = ScaleWaveAlpha(210.0f * (1.0f - phaseFrac), ctx.fAlpha);
+    Gdiplus::Pen ringPen(
+        ctx.isClamped ? Gdiplus::Color(ra, 255, 224, 110)
+                      : Gdiplus::Color(ra, 125, 232, 255),
+        1.6f);
+    g.DrawEllipse(&ringPen, ctx.waveW - rad, cy - rad * 0.55f, rad * 2.0f,
+                  rad * 1.1f);
+  }
+}
+
+static void RenderAuroraRibbonStyle(Gdiplus::Graphics &g,
+                                    const WaveRenderContext &ctx) {
+  Gdiplus::SolidBrush skyBg(
+      Gdiplus::Color(ScaleWaveAlpha(118.0f, ctx.fAlpha), 8, 12, 28));
+  g.FillRectangle(&skyBg, 0.0f, 0.0f, (Gdiplus::REAL)ctx.w,
+                  (Gdiplus::REAL)ctx.h);
+
+  Gdiplus::LinearGradientBrush auroraBase(
+      Gdiplus::PointF(0.0f, 0.0f), Gdiplus::PointF(ctx.waveW, 0.0f),
+      Gdiplus::Color(ScaleWaveAlpha(180.0f, ctx.fAlpha), 16, 185, 129),
+      Gdiplus::Color(ScaleWaveAlpha(185.0f, ctx.fAlpha), 139, 92, 246));
+  g.FillRectangle(&auroraBase, 0.0f, 0.0f, ctx.waveW, (Gdiplus::REAL)ctx.h);
+
+  // Overlapping aurora sine curtains + vertical polar light rays
+  const int steps = 48;
+  for (int layer = 0; layer < 2; layer++) {
+    std::vector<Gdiplus::PointF> pts;
+    pts.reserve(steps + 3);
+    float baseLine = (float)ctx.h * (layer == 0 ? 0.30f : 0.56f);
+    for (int i = 0; i <= steps; i++) {
+      float u = (float)i / (float)steps;
+      float px = ctx.waveW * u;
+      float py = baseLine +
+                 (float)MulDiv(4, ctx.dpi, 96) *
+                     sinf(px * 0.024f - ctx.wavePhase * (1.1f + 0.35f * layer));
+      pts.push_back(Gdiplus::PointF(px, py));
+    }
+    pts.push_back(Gdiplus::PointF(ctx.waveW, (float)ctx.h));
+    pts.push_back(Gdiplus::PointF(0.0f, (float)ctx.h));
+
+    Gdiplus::Color bandCol =
+        (layer == 0)
+            ? Gdiplus::Color(ScaleWaveAlpha(125.0f, ctx.fAlpha), 45, 212, 191)
+            : Gdiplus::Color(ScaleWaveAlpha(120.0f, ctx.fAlpha), 167, 139, 250);
+    Gdiplus::SolidBrush bandBrush(bandCol);
+    g.FillPolygon(&bandBrush, pts.data(), (INT)pts.size());
+  }
+
+  Gdiplus::REAL rayStep = (Gdiplus::REAL)MulDiv(22, ctx.dpi, 96);
+  for (Gdiplus::REAL rx = (Gdiplus::REAL)MulDiv(12, ctx.dpi, 96);
+       rx < ctx.waveW; rx += rayStep) {
+    float shimmer = 0.45f + 0.55f * sinf(ctx.wavePhase * 1.4f + rx * 0.05f);
+    Gdiplus::Pen rayPen(
+        Gdiplus::Color(ScaleWaveAlpha(95.0f * shimmer, ctx.fAlpha), 210, 255,
+                       245),
+        1.5f);
+    g.DrawLine(&rayPen, rx, 2.0f, rx, (Gdiplus::REAL)ctx.h - 2.0f);
+  }
+}
+
+static void RenderParticlesStyle(Gdiplus::Graphics &g,
+                                 const WaveRenderContext &ctx) {
+  Gdiplus::SolidBrush spaceBg(
+      Gdiplus::Color(ScaleWaveAlpha(115.0f, ctx.fAlpha), 8, 10, 20));
+  g.FillRectangle(&spaceBg, 0.0f, 0.0f, (Gdiplus::REAL)ctx.w,
+                  (Gdiplus::REAL)ctx.h);
+
+  Gdiplus::Color coreCol =
+      ctx.isClamped ? Gdiplus::Color(ScaleWaveAlpha(215.0f, ctx.fAlpha), 251, 191, 36)
+                    : Gdiplus::Color(ScaleWaveAlpha(215.0f, ctx.fAlpha), 99, 102, 241);
+  Gdiplus::Color tailCol =
+      ctx.isClamped ? Gdiplus::Color(ScaleWaveAlpha(40.0f, ctx.fAlpha), 217, 119, 6)
+                    : Gdiplus::Color(ScaleWaveAlpha(40.0f, ctx.fAlpha), 56, 189, 248);
+
+  Gdiplus::LinearGradientBrush railBrush(Gdiplus::PointF(0.0f, 0.0f),
+                                         Gdiplus::PointF(ctx.waveW, 0.0f),
+                                         tailCol, coreCol);
+  Gdiplus::REAL railH = (Gdiplus::REAL)MulDiv(4, ctx.dpi, 96);
+  Gdiplus::REAL cy = (Gdiplus::REAL)ctx.h * 0.5f;
+  g.FillRectangle(&railBrush, 0.0f, cy - railH * 0.5f, ctx.waveW, railH);
+
+  // Drifting glowing bokeh sparks trailing inside [0..waveW]
+  for (int p = 0; p < 24; p++) {
+    float frac = fmodf(((float)p * 0.137f + ctx.wavePhase * 0.055f), 1.0f);
+    Gdiplus::REAL px = ctx.waveW * frac;
+    Gdiplus::REAL py =
+        cy + sinf(ctx.wavePhase * 1.9f + (float)p * 2.1f) *
+                 ((Gdiplus::REAL)ctx.h * 0.34f);
+    Gdiplus::REAL pr =
+        (Gdiplus::REAL)MulDiv((p % 3 == 0) ? 3 : 2, ctx.dpi, 96);
+    BYTE pa = ScaleWaveAlpha(140.0f + 100.0f * frac, ctx.fAlpha);
+    Gdiplus::Color pCol =
+        ctx.isClamped ? Gdiplus::Color(pa, 255, 226, 120)
+                      : ((p % 2 == 0) ? Gdiplus::Color(pa, 129, 140, 248)
+                                      : Gdiplus::Color(pa, 56, 189, 248));
+    Gdiplus::SolidBrush pBrush(pCol);
+    g.FillEllipse(&pBrush, px - pr, py - pr, pr * 2.0f, pr * 2.0f);
+  }
+}
+
 static HBITMAP RenderTaskbarWaveBitmap(const TaskbarWaveState *state,
                                        float surgeT, float wavePhase,
                                        float overallFade) {
@@ -2092,6 +2217,26 @@ static HBITMAP RenderTaskbarWaveBitmap(const TaskbarWaveState *state,
       pillBg = Gdiplus::Color(250, 0, 0, 0);
       if (!isClamped) {
         pillRim = Gdiplus::Color(235, 0, 232, 255);
+      }
+      break;
+    case TaskbarWaveStyle::RippleDrop:
+      RenderRippleDropStyle(g, ctx);
+      if (!isClamped) {
+        pillRim = Gdiplus::Color(225, 56, 189, 248);
+      }
+      break;
+    case TaskbarWaveStyle::AuroraRibbon:
+      RenderAuroraRibbonStyle(g, ctx);
+      pillBg = Gdiplus::Color(235, 10, 14, 30);
+      if (!isClamped) {
+        pillRim = Gdiplus::Color(225, 45, 212, 191);
+      }
+      break;
+    case TaskbarWaveStyle::Particles:
+      RenderParticlesStyle(g, ctx);
+      pillBg = Gdiplus::Color(235, 10, 12, 24);
+      if (!isClamped) {
+        pillRim = Gdiplus::Color(225, 129, 140, 248);
       }
       break;
     case TaskbarWaveStyle::LiquidWave:
