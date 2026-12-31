@@ -29,11 +29,12 @@ Never get blasted by surprise 100% Bluetooth volume, blown-out USB-C DAC levels,
 
 ---
 
-## Key Features (`v1.8.12`)
+## Key Features (`v1.8.24`)
 
 - **Live Max-Volume Ceiling Lock (`IAudioEndpointVolumeCallback`):** Optional real-time guard (`liveCeilingLock`, off by default) that keeps volume capped at **Max Volume Safety Limit (%)** even if keyboard media keys, mouse wheels, or apps attempt to raise it above your safe ceiling while listening.
-- **Windows-Native Mini-HUD Notification Pill (Toggleable, On by Default):** Click-through layered Win32/GDI+ toast pill (`miniHud.enabled`, on by default) with **10 distinct themes** (**Dark**, **Light**, **Windows 11 Mica**, **Windows 10 Sharp**, **Windows 7 Aero Glass**, **Dark Acrylic**, **Frosted Ice Glass**, **Smoked Glass**, **Midnight Blue**, **High Contrast**) across all 4 screen corners. Bottom corners sit right above the taskbar when shown and align flush to the corner when hidden, featuring cubic spring motion, animated `%` sweep + equalizer bars (`miniHud.coolAnimation`), and scenario colors (**Green** connected, **Red** disconnected, **Amber** safety limit/ceiling clamp, **Blue** output switch blocked).
-- **Taskbar Liquid Soundwave Overlay on Plug-In (`miniHud.taskbarWave`):** When a playback device connects, an animated emerald green liquid water wave and equalizer ribbon surges across the taskbar up to the exact preset percentage with a floating `%` badge.
+- **Windows-Native Mini-HUD Notification Pill (Toggleable, On by Default):** Click-through layered Win32/GDI+ toast pill (`miniHud.enabled`, on by default) with **16 distinct themes** (**Dark**, **Light**, **Windows 11 Mica**, **Windows 10 Sharp**, **Windows 7 Aero Glass**, **Dark Acrylic**, **Frosted Ice Glass**, **Smoked Glass**, **Midnight Blue**, **High Contrast**, **Winter Christmas**, **AMOLED Pitch Black**, **Nord Polar Night**, **Cyber Neon**, **Obsidian Crimson**, **Warm Amber Dusk**) across all 4 screen corners. Rapid back-to-back device connects/disconnects crossfade smoothly in place without blinking, bottom corners sit cleanly above shown taskbars or active taskbar animations, and scenario colors adapt automatically (**Green** connected, **Red** disconnected, **Amber** safety limit/ceiling clamp, **Blue** output switch blocked).
+- **7 Taskbar Soundwave Animations on Plug-In (`miniHud.taskbarWave` & `miniHud.waveStyle`):** Choose **Liquid Emerald Wave**, **Acoustic Spectrum Bars**, **Winter Christmas Snowfall**, **AMOLED Pulse Beam**, **Sonar Ripple Rings**, **Aurora Northern Ribbon**, or **Stardust Sonic Particles** surging across the taskbar up to the exact preset percentage badge.
+- **Full-Screen Connect Animation Overlay (`fullScreenAnim.enabled`, Off by Default):** Optional dramatic full-screen volume showcase (**Sonic Shockwave Halo**, **Aurora Borealis Curtain**, **Winter Christmas Snowstorm**, **AMOLED Minimalist Typography**, or **Concert Spectrum Stage**) that pauses the Mini-HUD and taskbar wave while enabled to prevent visual overlap.
 - **Prevent Auto-Switching Audio Output (Optional):** Keeps your currently active playback device selected when an HDMI monitor, Type-C DAC, 3.5mm AUX jack, or Bluetooth device connects, while recognizing temporarily disconnected preferred headphones so they reconnect smoothly.
 - **Minimum & Maximum Volume Safety Limits:** Enforce both a lower floor (for quiet Bluetooth reconnects) and an upper ceiling at connect time. When **Apply to all devices by default** is disabled, devices already inside `[Minimum, Maximum]` are left untouched.
 - **One-Click Device Detection & Smart Keyword Matching:** Scan connected playback endpoints in the background, copy ready-to-paste rule keywords (for example `AirPods`, `Sony`, `FiiO`, `DAC`, `Speakers`) to the clipboard, and match rules by direct substring or filtered tokens.
@@ -79,11 +80,15 @@ If you prefer running without Windhawk, a lightweight native Win32 system tray b
 | **Apply on mod startup** | `true` | Applies matching presets or safety limits to the current default output device when the mod initializes. |
 | **Prevent auto-switching audio output** | `false` | Keeps your previously selected default playback device active when Windows tries to switch to a newly plugged-in Type-C DAC, AUX, monitor, or Bluetooth device. |
 | **Mini-HUD Notification Pill -> Show Mini-HUD notification pill** | `true` | On by default (`miniHud.enabled`). Displays a notification pill in your chosen theme and corner showing device status, scenario color, and volume `%`. |
-| **Mini-HUD Notification Pill -> Theme** | `dark` | Visual theme of the Mini-HUD pill (`miniHud.theme`: `dark`, `light`, `win11`, `win10`, `win7Aero`, `acrylic`, `frostedGlass`, `smokedGlass`, `midnight`, or `highContrast`). |
-| **Mini-HUD Notification Pill -> Cool animations** | `true` | Enables smooth cubic spring slide motion, animated volume `%` sweep, and 4-bar acoustic equalizer wave inside the Mini-HUD pill (`miniHud.coolAnimation`). |
-| **Mini-HUD Notification Pill -> Taskbar liquid wave** | `true` | Plays an animated emerald green water-wave and soundwave ribbon across the taskbar up to the exact preset volume `%` on device plug-in (`miniHud.taskbarWave`). |
+| **Mini-HUD Notification Pill -> Theme** | `dark` | Visual theme of the Mini-HUD pill (`miniHud.theme`: 16 options including `dark`, `light`, `win11`, `win10`, `win7Aero`, `acrylic`, `frostedGlass`, `smokedGlass`, `midnight`, `highContrast`, `christmas`, `amoled`, `nord`, `cyberpunk`, `crimsonRuby`, `sunsetGold`). |
+| **Mini-HUD Notification Pill -> Cool animations** | `true` | Enables smooth cubic spring slide motion, crossfade morphing across rapid connects, animated volume `%` sweep, and 4-bar acoustic equalizer wave inside the Mini-HUD pill (`miniHud.coolAnimation`). |
+| **Mini-HUD Notification Pill -> Taskbar liquid wave** | `true` | Plays an animated taskbar overlay across the taskbar up to the exact preset volume `%` on device plug-in (`miniHud.taskbarWave`). |
+| **Mini-HUD Notification Pill -> Taskbar animation style** | `liquidWave` | Style of taskbar connect animation (`miniHud.waveStyle`: `liquidWave`, `equalizer`, `winterSnow`, `pulseBeam`, `rippleDrop`, `auroraRibbon`, or `particles`). |
 | **Mini-HUD Notification Pill -> Display duration (ms)** | `1500` | Duration (`miniHud.durationMs`: `500-5000 ms`) the Mini-HUD pill stays visible before fading out. |
-| **Mini-HUD Notification Pill -> Corner placement** | `bottomRight` | Primary screen corner (`miniHud.corner`: `bottomRight`, `bottomLeft`, `topRight`, or `topLeft`); bottom corners sit right above the taskbar when shown or flush in the corner when hidden. |
+| **Mini-HUD Notification Pill -> Corner placement** | `bottomRight` | Primary screen corner (`miniHud.corner`: `bottomRight`, `bottomLeft`, `topRight`, or `topLeft`); bottom corners sit cleanly above shown taskbars or active taskbar animations and align flush when hidden. |
+| **Full-Screen Connect Animation -> Enable** | `false` | Optional full-screen volume overlay on device connect (`fullScreenAnim.enabled`); automatically pauses the Mini-HUD and taskbar animations while enabled. |
+| **Full-Screen Connect Animation -> Style** | `cinematicRing` | Full-screen showcase theme (`fullScreenAnim.style`: `cinematicRing`, `auroraCurtain`, `winterFrost`, `amoledMinimal`, or `spectrumStage`). |
+| **Full-Screen Connect Animation -> Display duration (ms)** | `1800` | Duration (`fullScreenAnim.durationMs`: `800-4000 ms`) the full-screen connect overlay stays visible. |
 | **Custom Device Presets** | `[]` | Ordered list of `{ Device Name or Keyword, Volume (%) }` rules. Place more specific rules above general ones; the first match wins. |
 
 ---
@@ -106,8 +111,8 @@ If you prefer running without Windhawk, a lightweight native Win32 system tray b
          +--------------------------+--------------------------+
          |                                                     |
          v                                                     v
-  Rule Match / Unmatched Fallback                   Mini-HUD & Wave UI Thread
-  -> Clamp [Min, Max] -> IAudioEndpointVolume       -> GDI+ Pill & Taskbar Wave
+  Rule Match / Unmatched Fallback                   Mini-HUD, Wave & FullScreen UI
+  -> Clamp [Min, Max] -> IAudioEndpointVolume       -> GDI+ Pill, Wave & Overlay
 ```
 
 - **Target Process:** `windhawk.exe` (dedicated background tool process; does not inject into `explorer.exe` or media apps)
