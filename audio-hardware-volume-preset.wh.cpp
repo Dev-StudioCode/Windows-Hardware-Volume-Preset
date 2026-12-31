@@ -492,11 +492,16 @@ static std::wstring GetSuggestedKeyword(const std::wstring &friendlyName) {
 
 struct HudWindowState {
   HBITMAP hBitmap;
+  HBITMAP prevBitmap;
+  HBITMAP morphBitmap;
+  void *morphBits;
+  SIZE morphSize;
   SIZE bmpSize;
   POINT dstPos;
   int dpi;
-  int phase; // 0=hidden, 1=fade-in, 2=hold, 3=fade-out
+  int phase; // 0=hidden, 1=fade-in, 2=hold, 3=fade-out, 4=morph-crossfade
   ULONGLONG phaseStartTick;
+  ULONGLONG holdStartTick;
   int holdMs;
   HudToastPayload activePayload;
   std::deque<HudToastPayload> queue;
@@ -1095,6 +1100,88 @@ static void ApplyHudFrame(HWND hwnd, HudWindowState *state, BYTE alpha,
   }
 }
 
+static void ApplyCrossfadeHudFrame(HWND hwnd, HudWindowState *state, float t,
+                                   BYTE overallAlpha) {
+  if (!state || !state->hBitmap) {
+    return;
+  }
+  if (!state->prevBitmap) {
+    ApplyHudFrame(hwnd, state, overallAlpha, 0);
+    return;
+  }
+
+  DIBSECTION dsPrev = {};
+  DIBSECTION dsNext = {};
+  if (GetObjectW(state->prevBitmap, sizeof(DIBSECTION), &dsPrev) !=
+          sizeof(DIBSECTION) ||
+      GetObjectW(state->hBitmap, sizeof(DIBSECTION), &dsNext) !=
+          sizeof(DIBSECTION) ||
+      !dsPrev.dsBm.bmBits || !dsNext.dsBm.bmBits ||
+      dsPrev.dsBm.bmWidth != state->bmpSize.cx ||
+      dsPrev.dsBm.bmHeight != state->bmpSize.cy ||
+      dsNext.dsBm.bmWidth != state->bmpSize.cx ||
+      dsNext.dsBm.bmHeight != state->bmpSize.cy) {
+    ApplyHudFrame(hwnd, state, overallAlpha, 0);
+    return;
+  }
+
+  if (!state->morphBitmap || state->morphSize.cx != state->bmpSize.cx ||
+      state->morphSize.cy != state->bmpSize.cy || !state->morphBits) {
+    if (state->morphBitmap) {
+      DeleteObject(state->morphBitmap);
+      state->morphBitmap = NULL;
+      state->morphBits = NULL;
+    }
+    HDC screenDC = GetDC(NULL);
+    BITMAPINFO bi = {};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = state->bmpSize.cx;
+    bi.bmiHeader.biHeight = -state->bmpSize.cy;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    state->morphBitmap = CreateDIBSection(screenDC, &bi, DIB_RGB_COLORS,
+                                          &state->morphBits, NULL, 0);
+    state->morphSize = state->morphBitmap ? state->bmpSize : SIZE{0, 0};
+    if (screenDC) {
+      ReleaseDC(NULL, screenDC);
+    }
+  }
+
+  if (!state->morphBitmap || !state->morphBits) {
+    ApplyHudFrame(hwnd, state, overallAlpha, 0);
+    return;
+  }
+
+  int f256 = std::clamp((int)std::lround(t * 256.0f), 0, 256);
+  int inv256 = 256 - f256;
+  const BYTE *srcA = (const BYTE *)dsPrev.dsBm.bmBits;
+  const BYTE *srcB = (const BYTE *)dsNext.dsBm.bmBits;
+  BYTE *dst = (BYTE *)state->morphBits;
+  size_t totalBytes =
+      (size_t)state->bmpSize.cx * (size_t)state->bmpSize.cy * 4ULL;
+  for (size_t i = 0; i < totalBytes; i++) {
+    dst[i] = (BYTE)(((int)srcA[i] * inv256 + (int)srcB[i] * f256) >> 8);
+  }
+
+  HDC screenDC = GetDC(NULL);
+  HDC memDC = CreateCompatibleDC(screenDC);
+  HGDIOBJ oldBmp = SelectObject(memDC, state->morphBitmap);
+  POINT ptSrc = {0, 0};
+  POINT ptDst = {state->dstPos.x, state->dstPos.y};
+  BLENDFUNCTION bf = {};
+  bf.BlendOp = AC_SRC_OVER;
+  bf.SourceConstantAlpha = overallAlpha;
+  bf.AlphaFormat = AC_SRC_ALPHA;
+  UpdateLayeredWindow(hwnd, screenDC, &ptDst, &state->bmpSize, memDC, &ptSrc, 0,
+                      &bf, ULW_ALPHA);
+  SelectObject(memDC, oldBmp);
+  DeleteDC(memDC);
+  if (screenDC) {
+    ReleaseDC(NULL, screenDC);
+  }
+}
+
 static int ComputeHudSlideOffset(const HudWindowState *state, ULONGLONG elapsed,
                                  bool entering) {
   if (!state || !state->activePayload.coolAnimation) {
@@ -1122,6 +1209,10 @@ static void StartHudToastDisplay(HWND hwnd, HudWindowState *state,
     return;
   }
   KillTimer(hwnd, kHudAnimTimerId);
+  if (state->prevBitmap) {
+    DeleteObject(state->prevBitmap);
+    state->prevBitmap = NULL;
+  }
   if (state->hBitmap) {
     DeleteObject(state->hBitmap);
     state->hBitmap = NULL;
@@ -1147,6 +1238,50 @@ static void StartHudToastDisplay(HWND hwnd, HudWindowState *state,
   }
 }
 
+static void StartHudMorphDisplay(HWND hwnd, HudWindowState *state,
+                                 const HudToastPayload &payload) {
+  if (!state || !state->hBitmap) {
+    StartHudToastDisplay(hwnd, state, payload);
+    return;
+  }
+  KillTimer(hwnd, kHudAnimTimerId);
+  if (state->prevBitmap) {
+    DeleteObject(state->prevBitmap);
+    state->prevBitmap = NULL;
+  }
+  state->prevBitmap = state->hBitmap;
+  state->hBitmap = NULL;
+
+  state->activePayload = payload;
+  state->dpi = GetEffectiveWindowDpi(hwnd);
+  float initProg =
+      (payload.coolAnimation && payload.volumePercent >= 0) ? 0.15f : 1.0f;
+  state->hBitmap = RenderHudPillBitmap(hwnd, payload, initProg, 0.0f,
+                                       &state->bmpSize, &state->dstPos);
+  state->holdMs = std::clamp(payload.durationMs, 500, 5000);
+  if (state->hBitmap) {
+    state->phase = 4;
+    state->phaseStartTick = GetTickCount64();
+    ApplyCrossfadeHudFrame(hwnd, state, 0.05f, 255);
+    SetWindowPos(hwnd, HWND_TOPMOST, state->dstPos.x, state->dstPos.y,
+                 state->bmpSize.cx, state->bmpSize.cy,
+                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetTimer(hwnd, kHudAnimTimerId, 16, NULL);
+  } else {
+    if (state->prevBitmap) {
+      DeleteObject(state->prevBitmap);
+      state->prevBitmap = NULL;
+    }
+    state->phase = 0;
+  }
+}
+
+static bool IsSameHudPayload(const HudToastPayload &a,
+                             const HudToastPayload &b) {
+  return a.title == b.title && a.subtitle == b.subtitle &&
+         a.badgeText == b.badgeText && a.accent == b.accent;
+}
+
 static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                                    LPARAM lParam) {
   HudWindowState *state =
@@ -1166,12 +1301,35 @@ static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
     }
 
     if (state) {
-      if (state->phase != 0) {
-        if (state->queue.size() < 4) {
-          state->queue.push_back(*payload);
-        }
-      } else {
+      if (state->phase == 0) {
         StartHudToastDisplay(hwnd, state, *payload);
+      } else if (state->phase == 3 && state->queue.empty()) {
+        // Recover smoothly from fade-out without hiding/re-sliding
+        StartHudMorphDisplay(hwnd, state, *payload);
+      } else {
+        bool duplicate = false;
+        if (state->queue.empty()) {
+          duplicate = IsSameHudPayload(state->activePayload, *payload);
+        } else {
+          duplicate = IsSameHudPayload(state->queue.back(), *payload);
+        }
+        if (!duplicate && state->queue.size() < 5) {
+          state->queue.push_back(*payload);
+          if (state->phase == 2 && !state->queue.empty()) {
+            ULONGLONG held = GetTickCount64() - state->holdStartTick;
+            const ULONGLONG kMultiSlotMs = 480ULL;
+            if (held >= kMultiSlotMs) {
+              HudToastPayload nextPayload = state->queue.front();
+              state->queue.pop_front();
+              StartHudMorphDisplay(hwnd, state, nextPayload);
+            } else {
+              KillTimer(hwnd, kHudAnimTimerId);
+              SetTimer(hwnd, kHudAnimTimerId,
+                       (UINT)std::max<ULONGLONG>(16ULL, kMultiSlotMs - held),
+                       NULL);
+            }
+          }
+        }
       }
     }
     delete payload;
@@ -1186,6 +1344,7 @@ static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
     ULONGLONG elapsed = GetTickCount64() - state->phaseStartTick;
     ULONGLONG inDur = state->activePayload.coolAnimation ? 380ULL : 150ULL;
     ULONGLONG outDur = state->activePayload.coolAnimation ? 260ULL : 250ULL;
+    ULONGLONG morphDur = 160ULL;
     bool animVolSweep =
         state->activePayload.coolAnimation && state->activePayload.volumePercent >= 0;
     if (state->phase == 1) {
@@ -1205,8 +1364,10 @@ static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
         }
         ApplyHudFrame(hwnd, state, 255, 0);
         state->phase = 2;
-        state->phaseStartTick = GetTickCount64();
-        SetTimer(hwnd, kHudAnimTimerId, (UINT)state->holdMs, NULL);
+        state->holdStartTick = GetTickCount64();
+        UINT nextHold =
+            state->queue.empty() ? (UINT)state->holdMs : 480U;
+        SetTimer(hwnd, kHudAnimTimerId, nextHold, NULL);
       } else {
         float t = std::clamp((float)elapsed / (float)inDur, 0.0f, 1.0f);
         float alphaT = std::clamp((float)elapsed / 220.0f, 0.0f, 1.0f);
@@ -1230,9 +1391,55 @@ static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
       }
     } else if (state->phase == 2) {
       KillTimer(hwnd, kHudAnimTimerId);
-      state->phase = 3;
-      state->phaseStartTick = GetTickCount64();
-      SetTimer(hwnd, kHudAnimTimerId, 16, NULL);
+      if (!state->queue.empty()) {
+        HudToastPayload nextPayload = state->queue.front();
+        state->queue.pop_front();
+        StartHudMorphDisplay(hwnd, state, nextPayload);
+      } else {
+        state->phase = 3;
+        state->phaseStartTick = GetTickCount64();
+        SetTimer(hwnd, kHudAnimTimerId, 16, NULL);
+      }
+    } else if (state->phase == 4) {
+      if (elapsed >= morphDur) {
+        KillTimer(hwnd, kHudAnimTimerId);
+        if (state->prevBitmap) {
+          DeleteObject(state->prevBitmap);
+          state->prevBitmap = NULL;
+        }
+        if (animVolSweep) {
+          HBITMAP settledBmp = RenderHudPillBitmap(
+              hwnd, state->activePayload, 1.0f, 0.0f, &state->bmpSize,
+              &state->dstPos);
+          if (settledBmp) {
+            if (state->hBitmap) {
+              DeleteObject(state->hBitmap);
+            }
+            state->hBitmap = settledBmp;
+          }
+        }
+        ApplyHudFrame(hwnd, state, 255, 0);
+        state->phase = 2;
+        state->holdStartTick = GetTickCount64();
+        UINT nextHold =
+            state->queue.empty() ? (UINT)state->holdMs : 480U;
+        SetTimer(hwnd, kHudAnimTimerId, nextHold, NULL);
+      } else {
+        float t = std::clamp((float)elapsed / (float)morphDur, 0.0f, 1.0f);
+        float ease = 1.0f - powf(1.0f - t, 3.0f);
+        if (animVolSweep) {
+          HBITMAP frameBmp = RenderHudPillBitmap(
+              hwnd, state->activePayload, ease, (float)elapsed * 0.018f,
+              &state->bmpSize, &state->dstPos);
+          if (frameBmp) {
+            if (state->hBitmap) {
+              DeleteObject(state->hBitmap);
+            }
+            state->hBitmap = frameBmp;
+          }
+        }
+        ApplyCrossfadeHudFrame(hwnd, state, ease, 255);
+      }
     } else if (state->phase == 3) {
       if (elapsed >= outDur) {
         KillTimer(hwnd, kHudAnimTimerId);
@@ -1263,6 +1470,15 @@ static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
       if (state->hBitmap) {
         DeleteObject(state->hBitmap);
         state->hBitmap = NULL;
+      }
+      if (state->prevBitmap) {
+        DeleteObject(state->prevBitmap);
+        state->prevBitmap = NULL;
+      }
+      if (state->morphBitmap) {
+        DeleteObject(state->morphBitmap);
+        state->morphBitmap = NULL;
+        state->morphBits = NULL;
       }
       delete state;
       SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
