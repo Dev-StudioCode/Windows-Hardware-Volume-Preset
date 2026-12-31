@@ -151,6 +151,7 @@ Select](https://windhawk.net/mods/voicemeeter-auto-output-select)
     - smokedGlass: Smoked Glass
     - midnight: Midnight Blue
     - highContrast: High Contrast
+    - christmas: Winter Christmas
   - coolAnimation: true
     $name: 'Cool animations (Spring slide & live soundwave)'
     $description: 'Enables smooth spring slide-in/out motion, animated volume bar sweep, and subtle acoustic equalizer bars inside the Mini-HUD pill.'
@@ -283,6 +284,7 @@ enum class HudTheme {
   SmokedGlass,
   Midnight,
   HighContrast,
+  WinterChristmas,
 };
 
 enum class HudAccent {
@@ -779,6 +781,18 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
     p.subColor = Gdiplus::Color(255, 232, 238, 248);
     p.trackColor = Gdiplus::Color(96, 255, 255, 255);
     break;
+  case HudTheme::WinterChristmas:
+    p.cornerRadiusDip = 13;
+    p.bgTopColor = Gdiplus::Color(248, 11, 38, 28);
+    p.bgBottomColor = Gdiplus::Color(248, 7, 24, 18);
+    p.borderColor = Gdiplus::Color(200, 246, 196, 83);
+    p.borderWidth = 1.3f;
+    p.innerRimColor = Gdiplus::Color(52, 255, 248, 232);
+    p.glossColor = Gdiplus::Color(30, 255, 235, 195);
+    p.titleColor = Gdiplus::Color(255, 248, 252, 250);
+    p.subColor = Gdiplus::Color(255, 192, 224, 210);
+    p.trackColor = Gdiplus::Color(56, 246, 196, 83);
+    break;
   case HudTheme::Dark:
   default:
     p.bgTopColor = Gdiplus::Color(252, 0, 0, 0);
@@ -924,6 +938,28 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
             Gdiplus::Color(0, 255, 255, 255));
         g.FillRectangle(&sheenBrush, cardInset, cardInset, cardW,
                         cardH * 0.45f);
+      }
+    }
+
+    if (payload.theme == HudTheme::WinterChristmas) {
+      // Subtle falling winter snow dots and warm gold sparkles
+      static constexpr float kSnowX[10] = {0.08f, 0.17f, 0.27f, 0.38f, 0.49f,
+                                           0.59f, 0.68f, 0.77f, 0.88f, 0.94f};
+      static constexpr float kSnowY[10] = {0.20f, 0.74f, 0.34f, 0.80f, 0.24f,
+                                           0.66f, 0.18f, 0.76f, 0.30f, 0.64f};
+      for (int s = 0; s < 10; s++) {
+        float driftX = sinf(wavePhase * 0.6f + (float)s * 1.3f) *
+                       (float)MulDiv(3, dpi, 96);
+        float driftY = fmodf(kSnowY[s] + wavePhase * 0.04f, 1.0f);
+        Gdiplus::REAL sx = cardInset + cardW * kSnowX[s] + driftX;
+        Gdiplus::REAL sy = cardInset + cardH * driftY;
+        Gdiplus::REAL sr =
+            (Gdiplus::REAL)MulDiv((s % 3 == 0) ? 2 : 1, dpi, 96) + 0.6f;
+        Gdiplus::Color snowCol = (s % 4 == 0)
+                                     ? Gdiplus::Color(110, 246, 196, 83)
+                                     : Gdiplus::Color(115, 255, 255, 255);
+        Gdiplus::SolidBrush snowBrush(snowCol);
+        g.FillEllipse(&snowBrush, sx - sr, sy - sr, sr * 2.0f, sr * 2.0f);
       }
     }
 
@@ -2241,6 +2277,8 @@ static void LoadSettings(bool settingsChanged) {
     g_hudTheme = HudTheme::Midnight;
   } else if (wcscmp(hudThemeSetting.get(), L"highContrast") == 0) {
     g_hudTheme = HudTheme::HighContrast;
+  } else if (wcscmp(hudThemeSetting.get(), L"christmas") == 0) {
+    g_hudTheme = HudTheme::WinterChristmas;
   } else {
     g_hudTheme = HudTheme::Dark;
   }
