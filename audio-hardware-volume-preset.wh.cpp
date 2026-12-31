@@ -1352,10 +1352,132 @@ static HBITMAP RenderTaskbarWaveBitmap(const TaskbarWaveState *state,
 
   {
     Gdiplus::Graphics g(memDC);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
     g.Clear(Gdiplus::Color(0, 0, 0, 0));
-    (void)surgeT;
-    (void)wavePhase;
-    (void)overallFade;
+
+    int dpi = state->dpi > 0 ? state->dpi : 96;
+    int targetPct = std::clamp(state->payload.volumePercent, 0, 100);
+    float fAlpha = std::clamp(overallFade, 0.0f, 1.0f);
+    float tClamp = std::clamp(surgeT, 0.0f, 1.0f);
+    float invT = 1.0f - tClamp;
+    float easedSurge = 1.0f - invT * invT * invT;
+    float currentPct = (float)targetPct * easedSurge;
+    float waveW = std::clamp<float>((float)w * (currentPct / 100.0f),
+                                    (float)MulDiv(18, dpi, 96), (float)w);
+
+    // Emerald liquid green / aqua wave on connect; warm amber highlight if safety clamped
+    bool isClamped = (state->payload.accent == HudAccent::LimitAmber);
+    BYTE topA = (BYTE)std::lround(178.0f * fAlpha);
+    BYTE botA = (BYTE)std::lround(88.0f * fAlpha);
+    BYTE crestA = (BYTE)std::lround(235.0f * fAlpha);
+
+    Gdiplus::Color waveTopColor = isClamped
+                                      ? Gdiplus::Color(topA, 255, 195, 40)
+                                      : Gdiplus::Color(topA, 32, 232, 128);
+    Gdiplus::Color waveBotColor = isClamped
+                                      ? Gdiplus::Color(botA, 180, 110, 0)
+                                      : Gdiplus::Color(botA, 10, 130, 72);
+    Gdiplus::Color crestColor = isClamped
+                                    ? Gdiplus::Color(crestA, 255, 236, 150)
+                                    : Gdiplus::Color(crestA, 165, 255, 210);
+
+    // Build dual-harmonic liquid water / soundwave polygon across [0..waveW]
+    const int steps = 56;
+    float baseLineY = (float)h * 0.34f;
+    float amp1 = (float)MulDiv(4, dpi, 96);
+    float amp2 = (float)MulDiv(2, dpi, 96);
+
+    std::vector<Gdiplus::PointF> crestPts;
+    crestPts.reserve(steps + 1);
+    for (int i = 0; i <= steps; i++) {
+      float u = (float)i / (float)steps;
+      float px = waveW * u;
+      float edgeTaper = 1.0f - powf(std::max(0.0f, (u - 0.85f) / 0.15f), 2.0f);
+      float py = baseLineY +
+                 (amp1 * sinf(px * 0.032f - wavePhase) +
+                  amp2 * sinf(px * 0.078f + wavePhase * 1.45f)) *
+                     edgeTaper;
+      py = std::clamp<float>(py, 3.0f, (float)h - 4.0f);
+      crestPts.push_back(Gdiplus::PointF(px, py));
+    }
+
+    std::vector<Gdiplus::PointF> polyPts = crestPts;
+    polyPts.push_back(Gdiplus::PointF(waveW, (float)h));
+    polyPts.push_back(Gdiplus::PointF(0.0f, (float)h));
+
+    Gdiplus::LinearGradientBrush waterBrush(
+        Gdiplus::PointF(0.0f, baseLineY - amp1),
+        Gdiplus::PointF(0.0f, (float)h), waveTopColor, waveBotColor);
+    g.FillPolygon(&waterBrush, polyPts.data(), (INT)polyPts.size());
+
+    // Luminous top water/sound crest line
+    Gdiplus::Pen crestPen(crestColor, (Gdiplus::REAL)MulDiv(2, dpi, 96));
+    g.DrawLines(&crestPen, crestPts.data(), (INT)crestPts.size());
+
+    // Shimmering vertical acoustic soundwave bars inside the filled zone
+    Gdiplus::REAL eqStep = (Gdiplus::REAL)MulDiv(16, dpi, 96);
+    Gdiplus::REAL eqBarW = (Gdiplus::REAL)MulDiv(3, dpi, 96);
+    BYTE eqA = (BYTE)std::lround(150.0f * fAlpha);
+    Gdiplus::SolidBrush eqBrush(isClamped
+                                    ? Gdiplus::Color(eqA, 255, 232, 130)
+                                    : Gdiplus::Color(eqA, 150, 255, 200));
+    for (Gdiplus::REAL bx = (Gdiplus::REAL)MulDiv(14, dpi, 96);
+         bx < waveW - (Gdiplus::REAL)MulDiv(14, dpi, 96); bx += eqStep) {
+      float pulse = 0.5f + 0.5f * sinf(wavePhase * 1.65f + bx * 0.045f);
+      Gdiplus::REAL maxBarH = (Gdiplus::REAL)h * 0.44f;
+      Gdiplus::REAL bh = (Gdiplus::REAL)MulDiv(5, dpi, 96) + maxBarH * pulse;
+      Gdiplus::REAL by = (Gdiplus::REAL)h - bh - (Gdiplus::REAL)MulDiv(5, dpi, 96);
+      Gdiplus::GraphicsPath eqPath;
+      AddRoundedRectPath(eqPath, bx, by, eqBarW, bh, eqBarW * 0.5f);
+      g.FillPath(&eqBrush, &eqPath);
+    }
+
+    // Glowing exact-% pill anchored at the leading wave front
+    Gdiplus::REAL pillW = (Gdiplus::REAL)MulDiv(168, dpi, 96);
+    Gdiplus::REAL pillH =
+        std::min<Gdiplus::REAL>((Gdiplus::REAL)MulDiv(28, dpi, 96),
+                                (Gdiplus::REAL)h - (Gdiplus::REAL)MulDiv(8, dpi, 96));
+    Gdiplus::REAL padX = (Gdiplus::REAL)MulDiv(10, dpi, 96);
+    Gdiplus::REAL pillX = std::clamp<Gdiplus::REAL>(
+        waveW - pillW * 0.5f, padX, (Gdiplus::REAL)w - pillW - padX);
+    Gdiplus::REAL pillY = ((Gdiplus::REAL)h - pillH) * 0.5f;
+
+    Gdiplus::GraphicsPath pillPath;
+    AddRoundedRectPath(pillPath, pillX, pillY, pillW, pillH, pillH * 0.5f);
+
+    BYTE pillBgA = (BYTE)std::lround(235.0f * fAlpha);
+    BYTE pillRimA = (BYTE)std::lround(220.0f * fAlpha);
+    Gdiplus::SolidBrush pillBg(Gdiplus::Color(pillBgA, 8, 14, 18));
+    g.FillPath(&pillBg, &pillPath);
+    Gdiplus::Pen pillRim(isClamped
+                             ? Gdiplus::Color(pillRimA, 255, 195, 40)
+                             : Gdiplus::Color(pillRimA, 63, 215, 110),
+                         1.4f);
+    g.DrawPath(&pillRim, &pillPath);
+
+    std::wstring badgeLabel =
+        std::to_wstring((int)std::lround(currentPct)) + L"%";
+    if (tClamp >= 0.999f) {
+      badgeLabel = std::to_wstring(targetPct) + L"%";
+    }
+    std::wstring pillText =
+        badgeLabel + L"  \u00B7  " + state->payload.deviceName;
+
+    Gdiplus::FontFamily fontFamily(L"Segoe UI");
+    Gdiplus::Font pillFont(&fontFamily, (Gdiplus::REAL)dpi * 9.5f / 72.0f,
+                           Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    Gdiplus::SolidBrush textBrush(
+        Gdiplus::Color((BYTE)std::lround(255.0f * fAlpha), 245, 250, 255));
+    Gdiplus::StringFormat fmt;
+    fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
+    fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+    fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+    fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+    Gdiplus::RectF textRect(pillX + (Gdiplus::REAL)MulDiv(10, dpi, 96), pillY,
+                            pillW - (Gdiplus::REAL)MulDiv(20, dpi, 96), pillH);
+    g.DrawString(pillText.c_str(), -1, &pillFont, textRect, &fmt, &textBrush);
   }
 
   SelectObject(memDC, oldBmp);
@@ -2168,6 +2290,9 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId,
           ShowHudNotification(szFriendlyName, hudSub, badge, finalTarget,
                               accent);
         }
+        if (reason == ApplyReason::Connect) {
+          ShowTaskbarWaveNotification(szFriendlyName, finalTarget, accent);
+        }
       } else {
         Wh_Log(L"  -> Failed to set volume on \"%s\" (hr=0x%08X)",
                szFriendlyName, hr);
@@ -2181,6 +2306,8 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId,
       ShowHudNotification(szFriendlyName, L"Connected \u00B7 In safe range",
                           std::to_wstring(beforeVol) + L"%", beforeVol,
                           HudAccent::ConnectedGreen);
+      ShowTaskbarWaveNotification(szFriendlyName, beforeVol,
+                                  HudAccent::ConnectedGreen);
     }
 
     pEndpointVolume->Release();
