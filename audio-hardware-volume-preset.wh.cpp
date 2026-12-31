@@ -339,6 +339,8 @@ static constexpr WCHAR kWaveWindowClass[] = L"SafeAudioVolumeGuardWaveWnd";
 static SRWLOCK g_hudLock = SRWLOCK_INIT;
 static HWND g_hudHwnd = NULL;
 static HWND g_waveHwnd = NULL;
+static bool g_waveUiActive = false;
+static RECT g_waveUiBounds = {};
 static HANDLE g_hHudThread = NULL;
 
 // Debouncing state to prevent rapid duplicate events from Windows (worker
@@ -568,10 +570,12 @@ static POINT ComputeHudPos(HudCorner corner, int width, int height, int dpi) {
       abd.rc.left < mi.rcMonitor.right && abd.rc.right > mi.rcMonitor.left &&
       abd.rc.top < mi.rcMonitor.bottom && abd.rc.bottom > mi.rcMonitor.top;
 
+  bool bottomBarShown = false;
   if (!isAutoHide && hasTaskbarPos) {
     if (abd.uEdge == ABE_BOTTOM && abd.rc.top > midY &&
         abd.rc.top < bottomEdge) {
       bottomEdge = (int)abd.rc.top;
+      bottomBarShown = true;
     } else if (abd.uEdge == ABE_TOP && abd.rc.bottom < midY &&
                abd.rc.bottom > topEdge) {
       topEdge = (int)abd.rc.bottom;
@@ -595,18 +599,27 @@ static POINT ComputeHudPos(HudCorner corner, int width, int height, int dpi) {
                           (int)std::max(tbRect.top, mi.rcMonitor.top);
     if (tbVisibleHeight >= MulDiv(20, dpi, 96) && tbRect.top > midY &&
         tbRect.top < (int)mi.rcMonitor.bottom - MulDiv(12, dpi, 96) &&
-        tbRect.top < bottomEdge) {
+        tbRect.top <= bottomEdge) {
       bottomEdge = (int)tbRect.top;
+      bottomBarShown = true;
     }
+  }
+
+  // If bottom wave animation is active while taskbar is hidden, lift HUD above wave
+  if (g_waveUiActive && g_waveUiBounds.top > midY &&
+      g_waveUiBounds.top < bottomEdge) {
+    bottomEdge = (int)g_waveUiBounds.top;
   }
 
   int edgePadX = MulDiv(16, dpi, 96);
   int edgePadY = MulDiv(14, dpi, 96);
+  int bottomPadY =
+      (bottomBarShown || g_waveUiActive) ? MulDiv(10, dpi, 96) : edgePadY;
   POINT pos;
   switch (corner) {
   case HudCorner::BottomLeft:
     pos.x = leftEdge + edgePadX;
-    pos.y = bottomEdge - height - edgePadY;
+    pos.y = bottomEdge - height - bottomPadY;
     break;
   case HudCorner::TopRight:
     pos.x = rightEdge - width - edgePadX;
@@ -619,7 +632,7 @@ static POINT ComputeHudPos(HudCorner corner, int width, int height, int dpi) {
   case HudCorner::BottomRight:
   default:
     pos.x = rightEdge - width - edgePadX;
-    pos.y = bottomEdge - height - edgePadY;
+    pos.y = bottomEdge - height - bottomPadY;
     break;
   }
   pos.x = std::clamp<int>(pos.x, (int)mi.rcMonitor.left + edgePadX,
@@ -976,17 +989,19 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
                     : std::clamp((int)std::lround(animPctF), 0, 100);
       std::wstring pctText = std::to_wstring(pct) + L"%";
 
-      Gdiplus::Font pctFont(&fontFamily, (Gdiplus::REAL)dpi * 14.5f / 72.0f,
+      Gdiplus::Font pctFont(&fontFamily, (Gdiplus::REAL)dpi * 14.0f / 72.0f,
                             Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
       Gdiplus::SolidBrush pctBrush(pal.titleColor);
-      Gdiplus::RectF pctRect(badgeX, badgeY + (Gdiplus::REAL)MulDiv(4, dpi, 96),
-                             badgeW, (Gdiplus::REAL)MulDiv(28, dpi, 96));
+      Gdiplus::RectF pctRect(badgeX + (Gdiplus::REAL)MulDiv(2, dpi, 96),
+                             badgeY + (Gdiplus::REAL)MulDiv(5, dpi, 96),
+                             badgeW - (Gdiplus::REAL)MulDiv(4, dpi, 96),
+                             (Gdiplus::REAL)MulDiv(26, dpi, 96));
       g.DrawString(pctText.c_str(), -1, &pctFont, pctRect, &badgeFmt, &pctBrush);
 
       // Micro level bar inside the volume badge
       Gdiplus::REAL meterX = badgeX + (Gdiplus::REAL)MulDiv(10, dpi, 96);
       Gdiplus::REAL meterY =
-          badgeY + badgeH - (Gdiplus::REAL)MulDiv(11, dpi, 96);
+          badgeY + badgeH - (Gdiplus::REAL)MulDiv(12, dpi, 96);
       Gdiplus::REAL meterW = badgeW - (Gdiplus::REAL)MulDiv(20, dpi, 96);
       Gdiplus::REAL meterH = (Gdiplus::REAL)MulDiv(4, dpi, 96);
       Gdiplus::GraphicsPath trackPath;
@@ -1513,7 +1528,7 @@ static RECT ComputeTaskbarWaveBounds(int dpi) {
   int monRight = (int)mi.rcMonitor.right;
   int monBottom = (int)mi.rcMonitor.bottom;
   int midY = (int)(mi.rcMonitor.top + mi.rcMonitor.bottom) / 2;
-  int stripH = MulDiv(48, dpi, 96);
+  int stripH = MulDiv(34, dpi, 96);
   int topY = monBottom - stripH;
 
   HWND trayHwnd = FindWindowW(L"Shell_TrayWnd", NULL);
@@ -1762,6 +1777,8 @@ static LRESULT CALLBACK TaskbarWaveWndProc(HWND hwnd, UINT msg, WPARAM wParam,
       state->bounds = ComputeTaskbarWaveBounds(state->dpi);
       state->startTick = GetTickCount64();
       state->active = true;
+      g_waveUiActive = true;
+      g_waveUiBounds = state->bounds;
       int w = (int)(state->bounds.right - state->bounds.left);
       int h = (int)(state->bounds.bottom - state->bounds.top);
       SetWindowPos(hwnd, HWND_TOPMOST, state->bounds.left, state->bounds.top,
@@ -1783,6 +1800,7 @@ static LRESULT CALLBACK TaskbarWaveWndProc(HWND hwnd, UINT msg, WPARAM wParam,
       KillTimer(hwnd, kWaveAnimTimerId);
       ShowWindow(hwnd, SW_HIDE);
       state->active = false;
+      g_waveUiActive = false;
       return 0;
     }
     float surgeT = std::clamp((float)elapsed / 480.0f, 0.0f, 1.0f);
@@ -1798,10 +1816,12 @@ static LRESULT CALLBACK TaskbarWaveWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
   case WM_CLOSE:
     KillTimer(hwnd, kWaveAnimTimerId);
+    g_waveUiActive = false;
     DestroyWindow(hwnd);
     return 0;
 
   case WM_DESTROY:
+    g_waveUiActive = false;
     if (state) {
       delete state;
       SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -2504,15 +2524,15 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId,
           hudSub = reasonPrefix + L" \u00B7 Preset active";
         }
 
+        if (reason == ApplyReason::Connect) {
+          ShowTaskbarWaveNotification(szFriendlyName, finalTarget, accent);
+        }
         if (reason == ApplyReason::Connect ||
             (reason == ApplyReason::Switch &&
              (beforeVol != finalTarget || ruleTarget >= 0)) ||
             (reason == ApplyReason::Startup && beforeVol != finalTarget)) {
           ShowHudNotification(szFriendlyName, hudSub, badge, finalTarget,
                               accent);
-        }
-        if (reason == ApplyReason::Connect) {
-          ShowTaskbarWaveNotification(szFriendlyName, finalTarget, accent);
         }
       } else {
         Wh_Log(L"  -> Failed to set volume on \"%s\" (hr=0x%08X)",
@@ -2524,11 +2544,11 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId,
       }
     } else if (!shouldApply && beforeVol >= 0 &&
                reason == ApplyReason::Connect) {
+      ShowTaskbarWaveNotification(szFriendlyName, beforeVol,
+                                  HudAccent::ConnectedGreen);
       ShowHudNotification(szFriendlyName, L"Connected \u00B7 In safe range",
                           std::to_wstring(beforeVol) + L"%", beforeVol,
                           HudAccent::ConnectedGreen);
-      ShowTaskbarWaveNotification(szFriendlyName, beforeVol,
-                                  HudAccent::ConnectedGreen);
     }
 
     pEndpointVolume->Release();
