@@ -395,16 +395,29 @@ struct TaskbarWavePayload {
   TaskbarWaveStyle style;
 };
 
+struct FullScreenPayload {
+  std::wstring deviceName;
+  std::wstring subtitle;
+  int volumePercent;
+  HudAccent accent;
+  FullScreenAnimStyle style;
+  int durationMs;
+};
+
 // Mini-HUD & Taskbar Wave UI thread and layered window state
 static constexpr UINT WM_APP_SHOW_HUD = WM_APP + 1;
 static constexpr UINT WM_APP_SHOW_TASKBAR_WAVE = WM_APP + 2;
+static constexpr UINT WM_APP_SHOW_FULL_ANIM = WM_APP + 3;
 static constexpr UINT_PTR kHudAnimTimerId = 1;
 static constexpr UINT_PTR kWaveAnimTimerId = 2;
+static constexpr UINT_PTR kFullAnimTimerId = 3;
 static constexpr WCHAR kHudWindowClass[] = L"SafeAudioVolumeGuardHudWnd";
 static constexpr WCHAR kWaveWindowClass[] = L"SafeAudioVolumeGuardWaveWnd";
+static constexpr WCHAR kFullWindowClass[] = L"SafeAudioVolumeGuardFullWnd";
 static SRWLOCK g_hudLock = SRWLOCK_INIT;
 static HWND g_hudHwnd = NULL;
 static HWND g_waveHwnd = NULL;
+static HWND g_fullHwnd = NULL;
 static bool g_waveUiActive = false;
 static RECT g_waveUiBounds = {};
 static HANDLE g_hHudThread = NULL;
@@ -2369,6 +2382,253 @@ static LRESULT CALLBACK TaskbarWaveWndProc(HWND hwnd, UINT msg, WPARAM wParam,
   }
 }
 
+struct FullScreenState {
+  FullScreenPayload payload;
+  RECT bounds;
+  int dpi;
+  ULONGLONG startTick;
+  bool active;
+  HBITMAP dib;
+  void *bits;
+  SIZE dibSize;
+};
+
+static RECT ComputeFullScreenBounds() {
+  POINT ptOrigin = {0, 0};
+  HMONITOR hMon = MonitorFromPoint(ptOrigin, MONITOR_DEFAULTTOPRIMARY);
+  MONITORINFO mi = {};
+  mi.cbSize = sizeof(mi);
+  if (!GetMonitorInfoW(hMon, &mi)) {
+    return {0, 0, 1920, 1080};
+  }
+  return mi.rcMonitor;
+}
+
+static bool EnsureFullScreenDib(FullScreenState *state, int w, int h) {
+  if (!state || w <= 0 || h <= 0) {
+    return false;
+  }
+  if (state->dib && state->bits && state->dibSize.cx == w &&
+      state->dibSize.cy == h) {
+    return true;
+  }
+  if (state->dib) {
+    DeleteObject(state->dib);
+    state->dib = NULL;
+    state->bits = NULL;
+    state->dibSize = {0, 0};
+  }
+  HDC screenDC = GetDC(NULL);
+  BITMAPINFO bi = {};
+  bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bi.bmiHeader.biWidth = w;
+  bi.bmiHeader.biHeight = -h;
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  bi.bmiHeader.biCompression = BI_RGB;
+  state->dib =
+      CreateDIBSection(screenDC, &bi, DIB_RGB_COLORS, &state->bits, NULL, 0);
+  if (screenDC) {
+    ReleaseDC(NULL, screenDC);
+  }
+  if (!state->dib || !state->bits) {
+    state->dib = NULL;
+    state->bits = NULL;
+    return false;
+  }
+  state->dibSize = {w, h};
+  return true;
+}
+
+static void ReleaseFullScreenDib(FullScreenState *state) {
+  if (state && state->dib) {
+    DeleteObject(state->dib);
+    state->dib = NULL;
+    state->bits = NULL;
+    state->dibSize = {0, 0};
+  }
+}
+
+static void RenderFullScreenOverlayContent(Gdiplus::Graphics &g,
+                                           const FullScreenState *state,
+                                           float surgeT, float animPhase,
+                                           float fade) {
+  int w = state->dibSize.cx;
+  int h = state->dibSize.cy;
+  int dpi = state->dpi > 0 ? state->dpi : 96;
+  int targetPct = std::clamp(state->payload.volumePercent, 0, 100);
+  float tClamp = std::clamp(surgeT, 0.0f, 1.0f);
+  float easedSurge = 1.0f - powf(1.0f - tClamp, 3.0f);
+  int displayPct =
+      (tClamp >= 0.999f)
+          ? targetPct
+          : std::clamp((int)std::lround((float)targetPct * easedSurge), 0, 100);
+  bool isClamped = (state->payload.accent == HudAccent::LimitAmber);
+  (void)animPhase;
+
+  Gdiplus::SolidBrush backdrop(
+      Gdiplus::Color(ScaleWaveAlpha(204.0f, fade), 6, 10, 18));
+  g.FillRectangle(&backdrop, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
+
+  Gdiplus::Color accentCol =
+      isClamped ? Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 255, 185, 0)
+                : Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 63, 215, 118);
+
+  Gdiplus::FontFamily ff(L"Segoe UI");
+  Gdiplus::StringFormat fmt;
+  fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
+  fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+
+  Gdiplus::REAL cx = (Gdiplus::REAL)w * 0.5f;
+  Gdiplus::REAL cy = (Gdiplus::REAL)h * 0.5f;
+
+  Gdiplus::Font pctFont(&ff, (Gdiplus::REAL)MulDiv(92, dpi, 96),
+                        Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+  Gdiplus::SolidBrush pctBrush(
+      Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 250, 252, 255));
+  std::wstring pctStr = std::to_wstring(displayPct) + L"%";
+  Gdiplus::RectF pctRect(cx - (Gdiplus::REAL)MulDiv(240, dpi, 96),
+                         cy - (Gdiplus::REAL)MulDiv(76, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(480, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(120, dpi, 96));
+  g.DrawString(pctStr.c_str(), -1, &pctFont, pctRect, &fmt, &pctBrush);
+
+  Gdiplus::Font devFont(&ff, (Gdiplus::REAL)MulDiv(22, dpi, 96),
+                        Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+  Gdiplus::SolidBrush devBrush(accentCol);
+  Gdiplus::RectF devRect(cx - (Gdiplus::REAL)MulDiv(360, dpi, 96),
+                         cy + (Gdiplus::REAL)MulDiv(46, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(720, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(40, dpi, 96));
+  g.DrawString(state->payload.deviceName.c_str(), -1, &devFont, devRect, &fmt,
+               &devBrush);
+
+  Gdiplus::Font subFont(&ff, (Gdiplus::REAL)MulDiv(15, dpi, 96),
+                        Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+  Gdiplus::SolidBrush subBrush(
+      Gdiplus::Color(ScaleWaveAlpha(210.0f, fade), 196, 208, 224));
+  Gdiplus::RectF subRect(cx - (Gdiplus::REAL)MulDiv(360, dpi, 96),
+                         cy + (Gdiplus::REAL)MulDiv(84, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(720, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(30, dpi, 96));
+  g.DrawString(state->payload.subtitle.c_str(), -1, &subFont, subRect, &fmt,
+               &subBrush);
+}
+
+static void PresentFullScreenFrame(HWND hwnd, FullScreenState *state,
+                                   float surgeT, float animPhase, float fade) {
+  int w = (int)(state->bounds.right - state->bounds.left);
+  int h = (int)(state->bounds.bottom - state->bounds.top);
+  if (!EnsureFullScreenDib(state, w, h)) {
+    return;
+  }
+
+  HDC screenDC = GetDC(NULL);
+  HDC memDC = CreateCompatibleDC(screenDC);
+  HGDIOBJ oldBmp = SelectObject(memDC, state->dib);
+
+  {
+    Gdiplus::Graphics g(memDC);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+    g.Clear(Gdiplus::Color(0, 0, 0, 0));
+    RenderFullScreenOverlayContent(g, state, surgeT, animPhase, fade);
+  }
+
+  POINT ptSrc = {0, 0};
+  POINT ptDst = {state->bounds.left, state->bounds.top};
+  SIZE sz = {w, h};
+  BLENDFUNCTION bf = {};
+  bf.BlendOp = AC_SRC_OVER;
+  bf.SourceConstantAlpha = 255;
+  bf.AlphaFormat = AC_SRC_ALPHA;
+  UpdateLayeredWindow(hwnd, screenDC, &ptDst, &sz, memDC, &ptSrc, 0, &bf,
+                      ULW_ALPHA);
+
+  SelectObject(memDC, oldBmp);
+  DeleteDC(memDC);
+  if (screenDC) {
+    ReleaseDC(NULL, screenDC);
+  }
+}
+
+static LRESULT CALLBACK FullScreenAnimWndProc(HWND hwnd, UINT msg,
+                                                WPARAM wParam, LPARAM lParam) {
+  FullScreenState *state =
+      (FullScreenState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+
+  switch (msg) {
+  case WM_CREATE:
+    state = new FullScreenState{};
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)state);
+    return 0;
+
+  case WM_APP_SHOW_FULL_ANIM: {
+    FullScreenPayload *payload = (FullScreenPayload *)lParam;
+    if (!payload) {
+      return 0;
+    }
+    if (state) {
+      KillTimer(hwnd, kFullAnimTimerId);
+      state->payload = *payload;
+      state->dpi = GetEffectiveWindowDpi(hwnd);
+      state->bounds = ComputeFullScreenBounds();
+      state->startTick = GetTickCount64();
+      state->active = true;
+      int w = (int)(state->bounds.right - state->bounds.left);
+      int h = (int)(state->bounds.bottom - state->bounds.top);
+      SetWindowPos(hwnd, HWND_TOPMOST, state->bounds.left, state->bounds.top,
+                   w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+      PresentFullScreenFrame(hwnd, state, 0.08f, 0.0f, 0.25f);
+      SetTimer(hwnd, kFullAnimTimerId, 16, NULL);
+    }
+    delete payload;
+    return 0;
+  }
+
+  case WM_TIMER: {
+    if (wParam != kFullAnimTimerId || !state || !state->active) {
+      return 0;
+    }
+    ULONGLONG elapsed = GetTickCount64() - state->startTick;
+    ULONGLONG totalMs =
+        (ULONGLONG)std::clamp(state->payload.durationMs, 800, 4000);
+    if (elapsed >= totalMs) {
+      KillTimer(hwnd, kFullAnimTimerId);
+      ShowWindow(hwnd, SW_HIDE);
+      state->active = false;
+      ReleaseFullScreenDib(state);
+      return 0;
+    }
+    float surgeT = std::clamp((float)elapsed / 520.0f, 0.0f, 1.0f);
+    float fade = 1.0f;
+    if (elapsed < 220) {
+      fade = std::clamp((float)elapsed / 220.0f, 0.05f, 1.0f);
+    } else if (elapsed > (totalMs - 360)) {
+      fade = std::clamp((float)(totalMs - elapsed) / 360.0f, 0.0f, 1.0f);
+    }
+    PresentFullScreenFrame(hwnd, state, surgeT, (float)elapsed * 0.006f, fade);
+    return 0;
+  }
+
+  case WM_CLOSE:
+    KillTimer(hwnd, kFullAnimTimerId);
+    DestroyWindow(hwnd);
+    return 0;
+
+  case WM_DESTROY:
+    if (state) {
+      ReleaseFullScreenDib(state);
+      delete state;
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    }
+    return 0;
+
+  default:
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+  }
+}
+
 static DWORD WINAPI HudThreadProc(LPVOID lpParam) {
   HANDLE hReadyEvent = (HANDLE)lpParam;
   Gdiplus::GdiplusStartupInput gdipInput;
@@ -2413,9 +2673,25 @@ static DWORD WINAPI HudThreadProc(LPVOID lpParam) {
         kWaveWindowClass, L"", WS_POPUP, 0, 0, 1, 1, NULL, NULL, hInst, NULL);
   }
 
+  WNDCLASSEXW fullWc = {};
+  fullWc.cbSize = sizeof(WNDCLASSEXW);
+  fullWc.lpfnWndProc = FullScreenAnimWndProc;
+  fullWc.hInstance = hInst;
+  fullWc.lpszClassName = kFullWindowClass;
+
+  ATOM fullAtom = RegisterClassExW(&fullWc);
+  HWND fullHwnd = NULL;
+  if (fullAtom) {
+    fullHwnd = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST |
+            WS_EX_NOACTIVATE,
+        kFullWindowClass, L"", WS_POPUP, 0, 0, 1, 1, NULL, NULL, hInst, NULL);
+  }
+
   AcquireSRWLockExclusive(&g_hudLock);
   g_hudHwnd = hwnd;
   g_waveHwnd = waveHwnd;
+  g_fullHwnd = fullHwnd;
   ReleaseSRWLockExclusive(&g_hudLock);
 
   if (hReadyEvent) {
@@ -2433,8 +2709,12 @@ static DWORD WINAPI HudThreadProc(LPVOID lpParam) {
   AcquireSRWLockExclusive(&g_hudLock);
   g_hudHwnd = NULL;
   g_waveHwnd = NULL;
+  g_fullHwnd = NULL;
   ReleaseSRWLockExclusive(&g_hudLock);
 
+  if (fullAtom) {
+    UnregisterClassW(kFullWindowClass, hInst);
+  }
   if (waveAtom) {
     UnregisterClassW(kWaveWindowClass, hInst);
   }
@@ -2460,13 +2740,19 @@ static void StartHudThread() {
 static void StopHudThread() {
   HWND hwnd = NULL;
   HWND waveHwnd = NULL;
+  HWND fullHwnd = NULL;
   AcquireSRWLockExclusive(&g_hudLock);
   hwnd = g_hudHwnd;
   waveHwnd = g_waveHwnd;
+  fullHwnd = g_fullHwnd;
   g_hudHwnd = NULL;
   g_waveHwnd = NULL;
+  g_fullHwnd = NULL;
   ReleaseSRWLockExclusive(&g_hudLock);
 
+  if (fullHwnd) {
+    PostMessageW(fullHwnd, WM_CLOSE, 0, 0);
+  }
   if (waveHwnd) {
     PostMessageW(waveHwnd, WM_CLOSE, 0, 0);
   }
@@ -2536,6 +2822,41 @@ static void ShowTaskbarWaveNotification(const std::wstring &deviceName,
   TaskbarWavePayload *payload =
       new TaskbarWavePayload{deviceName, volumePercent, accent, theme, waveStyle};
   if (!PostMessageW(waveHwnd, WM_APP_SHOW_TASKBAR_WAVE, 0, (LPARAM)payload)) {
+    delete payload;
+  }
+}
+
+static BOOL IsFullScreenAnimEnabled() {
+  AcquireSRWLockShared(&g_lock);
+  BOOL enabled = g_fullScreenAnim;
+  ReleaseSRWLockShared(&g_lock);
+  return enabled;
+}
+
+static void ShowFullScreenNotification(const std::wstring &deviceName,
+                                       const std::wstring &subtitle,
+                                       int volumePercent, HudAccent accent) {
+  AcquireSRWLockShared(&g_lock);
+  BOOL enabled = g_fullScreenAnim;
+  FullScreenAnimStyle style = g_fullScreenAnimStyle;
+  int durationMs = g_fullScreenDurationMs;
+  ReleaseSRWLockShared(&g_lock);
+
+  if (!enabled || volumePercent < 0) {
+    return;
+  }
+
+  AcquireSRWLockShared(&g_hudLock);
+  HWND fullHwnd = g_fullHwnd;
+  ReleaseSRWLockShared(&g_hudLock);
+
+  if (!fullHwnd) {
+    return;
+  }
+
+  FullScreenPayload *payload = new FullScreenPayload{
+      deviceName, subtitle, volumePercent, accent, style, durationMs};
+  if (!PostMessageW(fullHwnd, WM_APP_SHOW_FULL_ANIM, 0, (LPARAM)payload)) {
     delete payload;
   }
 }
@@ -3107,15 +3428,22 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId,
           hudSub = reasonPrefix + L" \u00B7 Preset active";
         }
 
-        if (reason == ApplyReason::Connect) {
-          ShowTaskbarWaveNotification(szFriendlyName, finalTarget, accent);
-        }
-        if (reason == ApplyReason::Connect ||
-            (reason == ApplyReason::Switch &&
-             (beforeVol != finalTarget || ruleTarget >= 0)) ||
-            (reason == ApplyReason::Startup && beforeVol != finalTarget)) {
-          ShowHudNotification(szFriendlyName, hudSub, badge, finalTarget,
-                              accent);
+        bool fullAnimActive = (reason == ApplyReason::Connect) &&
+                              (IsFullScreenAnimEnabled() != FALSE);
+        if (fullAnimActive) {
+          ShowFullScreenNotification(szFriendlyName, hudSub, finalTarget,
+                                     accent);
+        } else {
+          if (reason == ApplyReason::Connect) {
+            ShowTaskbarWaveNotification(szFriendlyName, finalTarget, accent);
+          }
+          if (reason == ApplyReason::Connect ||
+              (reason == ApplyReason::Switch &&
+               (beforeVol != finalTarget || ruleTarget >= 0)) ||
+              (reason == ApplyReason::Startup && beforeVol != finalTarget)) {
+            ShowHudNotification(szFriendlyName, hudSub, badge, finalTarget,
+                                accent);
+          }
         }
       } else {
         Wh_Log(L"  -> Failed to set volume on \"%s\" (hr=0x%08X)",
@@ -3127,11 +3455,17 @@ static void ApplyVolumeToDevice(LPCWSTR pwstrDeviceId,
       }
     } else if (!shouldApply && beforeVol >= 0 &&
                reason == ApplyReason::Connect) {
-      ShowTaskbarWaveNotification(szFriendlyName, beforeVol,
-                                  HudAccent::ConnectedGreen);
-      ShowHudNotification(szFriendlyName, L"Connected \u00B7 In safe range",
-                          std::to_wstring(beforeVol) + L"%", beforeVol,
-                          HudAccent::ConnectedGreen);
+      if (IsFullScreenAnimEnabled()) {
+        ShowFullScreenNotification(szFriendlyName,
+                                   L"Connected \u00B7 In safe range",
+                                   beforeVol, HudAccent::ConnectedGreen);
+      } else {
+        ShowTaskbarWaveNotification(szFriendlyName, beforeVol,
+                                    HudAccent::ConnectedGreen);
+        ShowHudNotification(szFriendlyName, L"Connected \u00B7 In safe range",
+                            std::to_wstring(beforeVol) + L"%", beforeVol,
+                            HudAccent::ConnectedGreen);
+      }
     }
 
     pEndpointVolume->Release();
