@@ -317,12 +317,23 @@ static HudCorner g_hudCorner = HudCorner::BottomRight;
 static HudTheme g_hudTheme = HudTheme::Dark;
 static std::vector<DeviceRule> g_rules;
 
-// Mini-HUD UI thread and layered window state
+struct TaskbarWavePayload {
+  std::wstring deviceName;
+  int volumePercent;
+  HudAccent accent;
+  HudTheme theme;
+};
+
+// Mini-HUD & Taskbar Wave UI thread and layered window state
 static constexpr UINT WM_APP_SHOW_HUD = WM_APP + 1;
+static constexpr UINT WM_APP_SHOW_TASKBAR_WAVE = WM_APP + 2;
 static constexpr UINT_PTR kHudAnimTimerId = 1;
+static constexpr UINT_PTR kWaveAnimTimerId = 2;
 static constexpr WCHAR kHudWindowClass[] = L"SafeAudioVolumeGuardHudWnd";
+static constexpr WCHAR kWaveWindowClass[] = L"SafeAudioVolumeGuardWaveWnd";
 static SRWLOCK g_hudLock = SRWLOCK_INIT;
 static HWND g_hudHwnd = NULL;
+static HWND g_waveHwnd = NULL;
 static HANDLE g_hHudThread = NULL;
 
 // Debouncing state to prevent rapid duplicate events from Windows (worker
@@ -1259,6 +1270,206 @@ static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
   }
 }
 
+struct TaskbarWaveState {
+  TaskbarWavePayload payload;
+  RECT bounds;
+  int dpi;
+  ULONGLONG startTick;
+  bool active;
+};
+
+static RECT ComputeTaskbarWaveBounds(int dpi) {
+  POINT ptOrigin = {0, 0};
+  HMONITOR hMon = MonitorFromPoint(ptOrigin, MONITOR_DEFAULTTOPRIMARY);
+  MONITORINFO mi = {};
+  mi.cbSize = sizeof(mi);
+  if (!GetMonitorInfoW(hMon, &mi)) {
+    mi.rcMonitor = {0, 0, 1920, 1080};
+    mi.rcWork = {0, 0, 1920, 1032};
+  }
+
+  int monLeft = (int)mi.rcMonitor.left;
+  int monRight = (int)mi.rcMonitor.right;
+  int monBottom = (int)mi.rcMonitor.bottom;
+  int midY = (int)(mi.rcMonitor.top + mi.rcMonitor.bottom) / 2;
+  int stripH = MulDiv(48, dpi, 96);
+  int topY = monBottom - stripH;
+
+  HWND trayHwnd = FindWindowW(L"Shell_TrayWnd", NULL);
+  RECT tbRect = {};
+  if (trayHwnd && IsWindowVisible(trayHwnd) &&
+      GetWindowRect(trayHwnd, &tbRect) && tbRect.left < monRight &&
+      tbRect.right > monLeft) {
+    int tbVisibleH = (int)std::min(tbRect.bottom, mi.rcMonitor.bottom) -
+                     (int)std::max(tbRect.top, mi.rcMonitor.top);
+    if (tbVisibleH >= MulDiv(20, dpi, 96) && tbRect.top > midY &&
+        tbRect.top < monBottom - MulDiv(12, dpi, 96)) {
+      topY = (int)tbRect.top;
+      stripH = std::clamp(tbVisibleH, MulDiv(40, dpi, 96), MulDiv(72, dpi, 96));
+    }
+  } else if (mi.rcWork.bottom < mi.rcMonitor.bottom &&
+             mi.rcWork.bottom > midY) {
+    int workGap = (int)(mi.rcMonitor.bottom - mi.rcWork.bottom);
+    topY = (int)mi.rcWork.bottom;
+    stripH = std::clamp(workGap, MulDiv(40, dpi, 96), MulDiv(72, dpi, 96));
+  }
+
+  return {monLeft, topY, monRight, topY + stripH};
+}
+
+static HBITMAP RenderTaskbarWaveBitmap(const TaskbarWaveState *state,
+                                       float surgeT, float wavePhase,
+                                       float overallFade) {
+  int w = (int)(state->bounds.right - state->bounds.left);
+  int h = (int)(state->bounds.bottom - state->bounds.top);
+  if (w <= 0 || h <= 0) {
+    return NULL;
+  }
+
+  HDC screenDC = GetDC(NULL);
+  BITMAPINFO bi = {};
+  bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bi.bmiHeader.biWidth = w;
+  bi.bmiHeader.biHeight = -h;
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  bi.bmiHeader.biCompression = BI_RGB;
+
+  void *bits = NULL;
+  HBITMAP hBmp = CreateDIBSection(screenDC, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+  if (!hBmp || !bits) {
+    if (screenDC) {
+      ReleaseDC(NULL, screenDC);
+    }
+    return NULL;
+  }
+
+  HDC memDC = CreateCompatibleDC(screenDC);
+  HGDIOBJ oldBmp = SelectObject(memDC, hBmp);
+  if (screenDC) {
+    ReleaseDC(NULL, screenDC);
+  }
+
+  {
+    Gdiplus::Graphics g(memDC);
+    g.Clear(Gdiplus::Color(0, 0, 0, 0));
+    (void)surgeT;
+    (void)wavePhase;
+    (void)overallFade;
+  }
+
+  SelectObject(memDC, oldBmp);
+  DeleteDC(memDC);
+  return hBmp;
+}
+
+static void PresentTaskbarWaveFrame(HWND hwnd, TaskbarWaveState *state,
+                                    float surgeT, float wavePhase,
+                                    float overallFade) {
+  HBITMAP hBmp =
+      RenderTaskbarWaveBitmap(state, surgeT, wavePhase, overallFade);
+  if (!hBmp) {
+    return;
+  }
+
+  HDC screenDC = GetDC(NULL);
+  HDC memDC = CreateCompatibleDC(screenDC);
+  HGDIOBJ oldBmp = SelectObject(memDC, hBmp);
+
+  POINT ptSrc = {0, 0};
+  POINT ptDst = {state->bounds.left, state->bounds.top};
+  SIZE sz = {state->bounds.right - state->bounds.left,
+             state->bounds.bottom - state->bounds.top};
+  BLENDFUNCTION bf = {};
+  bf.BlendOp = AC_SRC_OVER;
+  bf.SourceConstantAlpha = 255;
+  bf.AlphaFormat = AC_SRC_ALPHA;
+
+  UpdateLayeredWindow(hwnd, screenDC, &ptDst, &sz, memDC, &ptSrc, 0, &bf,
+                      ULW_ALPHA);
+
+  SelectObject(memDC, oldBmp);
+  DeleteDC(memDC);
+  if (screenDC) {
+    ReleaseDC(NULL, screenDC);
+  }
+  DeleteObject(hBmp);
+}
+
+static LRESULT CALLBACK TaskbarWaveWndProc(HWND hwnd, UINT msg, WPARAM wParam,
+                                           LPARAM lParam) {
+  TaskbarWaveState *state =
+      (TaskbarWaveState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+
+  switch (msg) {
+  case WM_CREATE:
+    state = new TaskbarWaveState{};
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)state);
+    return 0;
+
+  case WM_APP_SHOW_TASKBAR_WAVE: {
+    TaskbarWavePayload *payload = (TaskbarWavePayload *)lParam;
+    if (!payload) {
+      return 0;
+    }
+    if (state) {
+      KillTimer(hwnd, kWaveAnimTimerId);
+      state->payload = *payload;
+      state->dpi = GetEffectiveWindowDpi(hwnd);
+      state->bounds = ComputeTaskbarWaveBounds(state->dpi);
+      state->startTick = GetTickCount64();
+      state->active = true;
+      int w = (int)(state->bounds.right - state->bounds.left);
+      int h = (int)(state->bounds.bottom - state->bounds.top);
+      SetWindowPos(hwnd, HWND_TOPMOST, state->bounds.left, state->bounds.top,
+                   w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+      PresentTaskbarWaveFrame(hwnd, state, 0.05f, 0.0f, 0.35f);
+      SetTimer(hwnd, kWaveAnimTimerId, 16, NULL);
+    }
+    delete payload;
+    return 0;
+  }
+
+  case WM_TIMER: {
+    if (wParam != kWaveAnimTimerId || !state || !state->active) {
+      return 0;
+    }
+    ULONGLONG elapsed = GetTickCount64() - state->startTick;
+    constexpr ULONGLONG kWaveTotalMs = 2150;
+    if (elapsed >= kWaveTotalMs) {
+      KillTimer(hwnd, kWaveAnimTimerId);
+      ShowWindow(hwnd, SW_HIDE);
+      state->active = false;
+      return 0;
+    }
+    float surgeT = std::clamp((float)elapsed / 480.0f, 0.0f, 1.0f);
+    float fade = 1.0f;
+    if (elapsed < 160) {
+      fade = std::clamp((float)elapsed / 160.0f, 0.1f, 1.0f);
+    } else if (elapsed > (kWaveTotalMs - 450)) {
+      fade = std::clamp((float)(kWaveTotalMs - elapsed) / 450.0f, 0.0f, 1.0f);
+    }
+    PresentTaskbarWaveFrame(hwnd, state, surgeT, (float)elapsed * 0.0085f, fade);
+    return 0;
+  }
+
+  case WM_CLOSE:
+    KillTimer(hwnd, kWaveAnimTimerId);
+    DestroyWindow(hwnd);
+    return 0;
+
+  case WM_DESTROY:
+    if (state) {
+      delete state;
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    }
+    return 0;
+
+  default:
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+  }
+}
+
 static DWORD WINAPI HudThreadProc(LPVOID lpParam) {
   HANDLE hReadyEvent = (HANDLE)lpParam;
   Gdiplus::GdiplusStartupInput gdipInput;
@@ -1288,8 +1499,24 @@ static DWORD WINAPI HudThreadProc(LPVOID lpParam) {
         kHudWindowClass, L"", WS_POPUP, 0, 0, 1, 1, NULL, NULL, hInst, NULL);
   }
 
+  WNDCLASSEXW waveWc = {};
+  waveWc.cbSize = sizeof(WNDCLASSEXW);
+  waveWc.lpfnWndProc = TaskbarWaveWndProc;
+  waveWc.hInstance = hInst;
+  waveWc.lpszClassName = kWaveWindowClass;
+
+  ATOM waveAtom = RegisterClassExW(&waveWc);
+  HWND waveHwnd = NULL;
+  if (waveAtom) {
+    waveHwnd = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST |
+            WS_EX_NOACTIVATE,
+        kWaveWindowClass, L"", WS_POPUP, 0, 0, 1, 1, NULL, NULL, hInst, NULL);
+  }
+
   AcquireSRWLockExclusive(&g_hudLock);
   g_hudHwnd = hwnd;
+  g_waveHwnd = waveHwnd;
   ReleaseSRWLockExclusive(&g_hudLock);
 
   if (hReadyEvent) {
@@ -1306,8 +1533,12 @@ static DWORD WINAPI HudThreadProc(LPVOID lpParam) {
 
   AcquireSRWLockExclusive(&g_hudLock);
   g_hudHwnd = NULL;
+  g_waveHwnd = NULL;
   ReleaseSRWLockExclusive(&g_hudLock);
 
+  if (waveAtom) {
+    UnregisterClassW(kWaveWindowClass, hInst);
+  }
   if (atom) {
     UnregisterClassW(kHudWindowClass, hInst);
   }
@@ -1329,11 +1560,17 @@ static void StartHudThread() {
 
 static void StopHudThread() {
   HWND hwnd = NULL;
+  HWND waveHwnd = NULL;
   AcquireSRWLockExclusive(&g_hudLock);
   hwnd = g_hudHwnd;
+  waveHwnd = g_waveHwnd;
   g_hudHwnd = NULL;
+  g_waveHwnd = NULL;
   ReleaseSRWLockExclusive(&g_hudLock);
 
+  if (waveHwnd) {
+    PostMessageW(waveHwnd, WM_CLOSE, 0, 0);
+  }
   if (hwnd) {
     PostMessageW(hwnd, WM_CLOSE, 0, 0);
   }
@@ -1373,6 +1610,32 @@ static void ShowHudNotification(const std::wstring &title,
                           accent, durationMs, corner,    theme,
                           coolAnimation};
   if (!PostMessageW(hwnd, WM_APP_SHOW_HUD, 0, (LPARAM)payload)) {
+    delete payload;
+  }
+}
+
+static void ShowTaskbarWaveNotification(const std::wstring &deviceName,
+                                        int volumePercent, HudAccent accent) {
+  AcquireSRWLockShared(&g_lock);
+  BOOL enabled = g_taskbarWave;
+  HudTheme theme = g_hudTheme;
+  ReleaseSRWLockShared(&g_lock);
+
+  if (!enabled || volumePercent < 0) {
+    return;
+  }
+
+  AcquireSRWLockShared(&g_hudLock);
+  HWND waveHwnd = g_waveHwnd;
+  ReleaseSRWLockShared(&g_hudLock);
+
+  if (!waveHwnd) {
+    return;
+  }
+
+  TaskbarWavePayload *payload =
+      new TaskbarWavePayload{deviceName, volumePercent, accent, theme};
+  if (!PostMessageW(waveHwnd, WM_APP_SHOW_TASKBAR_WAVE, 0, (LPARAM)payload)) {
     delete payload;
   }
 }
