@@ -140,6 +140,7 @@ Select](https://windhawk.net/mods/voicemeeter-auto-output-select)
     - light: Light theme
     - win11: Windows 11 Mica
     - win10: Windows 10 Sharp
+    - win7Aero: Windows 7 Aero Glass
     - midnight: Midnight Blue
     - highContrast: High Contrast
   - durationMs: 1500
@@ -261,6 +262,7 @@ enum class HudTheme {
   Light,
   Win11Mica,
   Win10Sharp,
+  Win7Aero,
   Midnight,
   HighContrast,
 };
@@ -610,7 +612,7 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
   p.innerRimColor = Gdiplus::Color(0, 0, 0, 0);
   p.glossColor = Gdiplus::Color(0, 0, 0, 0);
   p.ambientTint = Gdiplus::Color(0, 0, 0, 0);
-  bool light = (theme == HudTheme::Light);
+  bool light = (theme == HudTheme::Light || theme == HudTheme::Win7Aero);
 
   switch (theme) {
   case HudTheme::Light:
@@ -642,6 +644,19 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
     p.titleColor = Gdiplus::Color(255, 255, 255, 255);
     p.subColor = Gdiplus::Color(255, 186, 186, 186);
     p.trackColor = Gdiplus::Color(56, 255, 255, 255);
+    break;
+  case HudTheme::Win7Aero:
+    p.style = HudSurfaceStyle::AeroGlass;
+    p.cornerRadiusDip = 8;
+    p.badgeRadiusDip = 5;
+    p.bgTopColor = Gdiplus::Color(235, 224, 240, 252);
+    p.bgBottomColor = Gdiplus::Color(224, 152, 192, 226);
+    p.borderColor = Gdiplus::Color(230, 42, 74, 108);
+    p.innerRimColor = Gdiplus::Color(210, 255, 255, 255);
+    p.glossColor = Gdiplus::Color(145, 255, 255, 255);
+    p.titleColor = Gdiplus::Color(255, 10, 24, 44);
+    p.subColor = Gdiplus::Color(255, 36, 62, 92);
+    p.trackColor = Gdiplus::Color(56, 16, 40, 72);
     break;
   case HudTheme::Midnight:
     p.bgTopColor = Gdiplus::Color(248, 17, 26, 48);
@@ -1424,6 +1439,8 @@ static void LoadSettings(bool settingsChanged) {
     g_hudTheme = HudTheme::Win11Mica;
   } else if (wcscmp(hudThemeSetting.get(), L"win10") == 0) {
     g_hudTheme = HudTheme::Win10Sharp;
+  } else if (wcscmp(hudThemeSetting.get(), L"win7Aero") == 0) {
+    g_hudTheme = HudTheme::Win7Aero;
   } else if (wcscmp(hudThemeSetting.get(), L"midnight") == 0) {
     g_hudTheme = HudTheme::Midnight;
   } else if (wcscmp(hudThemeSetting.get(), L"highContrast") == 0) {
