@@ -801,6 +801,7 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
 }
 
 static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
+                                   float animProgress, float wavePhase,
                                    SIZE *outSize, POINT *outPos) {
   HDC screenDC = GetDC(NULL);
   int dpi = GetEffectiveWindowDpi(hwnd);
@@ -943,14 +944,23 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
     badgeFmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
     if (payload.volumePercent >= 0) {
-      int pct = std::clamp(payload.volumePercent, 0, 100);
+      float pClamp = std::clamp(animProgress, 0.0f, 1.0f);
+      float invP = 1.0f - pClamp;
+      float easedFill = 1.0f - invP * invP * invP;
+      float animPctF =
+          payload.coolAnimation ? ((float)payload.volumePercent * easedFill)
+                                : (float)payload.volumePercent;
+      int pct = (pClamp >= 0.999f || !payload.coolAnimation)
+                    ? std::clamp(payload.volumePercent, 0, 100)
+                    : std::clamp((int)std::lround(animPctF), 0, 100);
+      std::wstring pctText = std::to_wstring(pct) + L"%";
+
       Gdiplus::Font pctFont(&fontFamily, (Gdiplus::REAL)dpi * 14.5f / 72.0f,
                             Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
       Gdiplus::SolidBrush pctBrush(pal.titleColor);
       Gdiplus::RectF pctRect(badgeX, badgeY + (Gdiplus::REAL)MulDiv(4, dpi, 96),
                              badgeW, (Gdiplus::REAL)MulDiv(28, dpi, 96));
-      g.DrawString(payload.badgeText.c_str(), -1, &pctFont, pctRect, &badgeFmt,
-                   &pctBrush);
+      g.DrawString(pctText.c_str(), -1, &pctFont, pctRect, &badgeFmt, &pctBrush);
 
       // Micro level bar inside the volume badge
       Gdiplus::REAL meterX = badgeX + (Gdiplus::REAL)MulDiv(10, dpi, 96);
@@ -964,9 +974,9 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
       Gdiplus::SolidBrush trackBrush(pal.trackColor);
       g.FillPath(&trackBrush, &trackPath);
 
-      if (pct > 0) {
-        Gdiplus::REAL fillW = std::max<Gdiplus::REAL>(
-            meterH, meterW * ((Gdiplus::REAL)pct / 100.0f));
+      if (animPctF > 0.2f) {
+        Gdiplus::REAL fillW = std::clamp<Gdiplus::REAL>(
+            meterW * (animPctF / 100.0f), meterH, meterW);
         Gdiplus::GraphicsPath fillPath;
         AddRoundedRectPath(fillPath, meterX, meterY, fillW, meterH,
                            meterH / 2.0f);
@@ -980,9 +990,39 @@ static HBITMAP RenderHudPillBitmap(HWND hwnd, const HudToastPayload &payload,
                    &badgeFmt, &accentBrush);
     }
 
-    // Left text stack
+    // Compact 4-bar acoustic soundwave beside the badge when coolAnimation is on
+    bool drawEq = (payload.coolAnimation && payload.volumePercent >= 0);
     Gdiplus::REAL textX = (Gdiplus::REAL)MulDiv(25, dpi, 96);
-    Gdiplus::REAL textW = badgeX - textX - (Gdiplus::REAL)MulDiv(10, dpi, 96);
+    Gdiplus::REAL eqReserve = drawEq ? (Gdiplus::REAL)MulDiv(26, dpi, 96) : 0.0f;
+    Gdiplus::REAL textW =
+        badgeX - eqReserve - textX - (Gdiplus::REAL)MulDiv(10, dpi, 96);
+
+    if (drawEq) {
+      Gdiplus::REAL eqStartX = badgeX - (Gdiplus::REAL)MulDiv(26, dpi, 96);
+      Gdiplus::REAL barGap = (Gdiplus::REAL)MulDiv(5, dpi, 96);
+      Gdiplus::REAL eqBarW = (Gdiplus::REAL)MulDiv(3, dpi, 96);
+      Gdiplus::REAL maxEqH = (Gdiplus::REAL)MulDiv(24, dpi, 96);
+      Gdiplus::REAL minEqH = (Gdiplus::REAL)MulDiv(7, dpi, 96);
+      Gdiplus::REAL cy = (Gdiplus::REAL)height * 0.5f;
+      float activity = (animProgress < 0.999f) ? 1.0f : 0.25f;
+      static const float kRestProfile[4] = {0.38f, 0.78f, 0.58f, 0.30f};
+      Gdiplus::SolidBrush eqBrush(Gdiplus::Color(
+          195, pal.accentColor.GetR(), pal.accentColor.GetG(),
+          pal.accentColor.GetB()));
+
+      for (int i = 0; i < 4; i++) {
+        float wave =
+            0.5f + 0.5f * sinf(wavePhase + (float)i * 1.25f);
+        float factor =
+            kRestProfile[i] * (1.0f - activity) + wave * activity;
+        Gdiplus::REAL bh = minEqH + (maxEqH - minEqH) * factor;
+        Gdiplus::REAL bx = eqStartX + (Gdiplus::REAL)i * barGap;
+        Gdiplus::REAL by = cy - bh * 0.5f;
+        Gdiplus::GraphicsPath eqPath;
+        AddRoundedRectPath(eqPath, bx, by, eqBarW, bh, eqBarW * 0.5f);
+        g.FillPath(&eqBrush, &eqPath);
+      }
+    }
 
     Gdiplus::Font titlePtFont(&fontFamily, (Gdiplus::REAL)dpi * 10.2f / 72.0f,
                               Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
@@ -1072,8 +1112,10 @@ static void StartHudToastDisplay(HWND hwnd, HudWindowState *state,
   }
   state->activePayload = payload;
   state->dpi = GetEffectiveWindowDpi(hwnd);
-  state->hBitmap =
-      RenderHudPillBitmap(hwnd, payload, &state->bmpSize, &state->dstPos);
+  float initProg =
+      (payload.coolAnimation && payload.volumePercent >= 0) ? 0.05f : 1.0f;
+  state->hBitmap = RenderHudPillBitmap(hwnd, payload, initProg, 0.0f,
+                                       &state->bmpSize, &state->dstPos);
   state->holdMs = std::clamp(payload.durationMs, 500, 5000);
   if (state->hBitmap) {
     state->phase = 1;
@@ -1126,20 +1168,46 @@ static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wParam,
     }
 
     ULONGLONG elapsed = GetTickCount64() - state->phaseStartTick;
-    ULONGLONG inDur = state->activePayload.coolAnimation ? 240ULL : 150ULL;
+    ULONGLONG inDur = state->activePayload.coolAnimation ? 380ULL : 150ULL;
     ULONGLONG outDur = state->activePayload.coolAnimation ? 260ULL : 250ULL;
+    bool animVolSweep =
+        state->activePayload.coolAnimation && state->activePayload.volumePercent >= 0;
     if (state->phase == 1) {
-      // Fade/slide in, then switch to a one-shot hold timer
+      // Fade/slide/sweep in, then switch to a static one-shot hold timer
       if (elapsed >= inDur) {
         KillTimer(hwnd, kHudAnimTimerId);
+        if (animVolSweep) {
+          HBITMAP settledBmp = RenderHudPillBitmap(
+              hwnd, state->activePayload, 1.0f, 0.0f, &state->bmpSize,
+              &state->dstPos);
+          if (settledBmp) {
+            if (state->hBitmap) {
+              DeleteObject(state->hBitmap);
+            }
+            state->hBitmap = settledBmp;
+          }
+        }
         ApplyHudFrame(hwnd, state, 255, 0);
         state->phase = 2;
         state->phaseStartTick = GetTickCount64();
         SetTimer(hwnd, kHudAnimTimerId, (UINT)state->holdMs, NULL);
       } else {
         float t = std::clamp((float)elapsed / (float)inDur, 0.0f, 1.0f);
+        float alphaT = std::clamp((float)elapsed / 220.0f, 0.0f, 1.0f);
         float ease =
-            state->activePayload.coolAnimation ? (1.0f - powf(1.0f - t, 3.0f)) : t;
+            state->activePayload.coolAnimation ? (1.0f - powf(1.0f - alphaT, 3.0f))
+                                               : alphaT;
+        if (animVolSweep) {
+          HBITMAP frameBmp = RenderHudPillBitmap(
+              hwnd, state->activePayload, t, (float)elapsed * 0.018f,
+              &state->bmpSize, &state->dstPos);
+          if (frameBmp) {
+            if (state->hBitmap) {
+              DeleteObject(state->hBitmap);
+            }
+            state->hBitmap = frameBmp;
+          }
+        }
         BYTE a = (BYTE)std::clamp((int)std::lround(ease * 255.0f), 25, 255);
         ApplyHudFrame(hwnd, state, a,
                       ComputeHudSlideOffset(state, elapsed, true));
