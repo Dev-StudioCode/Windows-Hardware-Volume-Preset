@@ -2449,6 +2449,214 @@ static void ReleaseFullScreenDib(FullScreenState *state) {
   }
 }
 
+static void DrawFullCinematicRing(Gdiplus::Graphics &g, int w, int h, int dpi,
+                                  float animPhase, float fade,
+                                  float displayPctF, Gdiplus::Color accentCol) {
+  Gdiplus::SolidBrush backdrop(
+      Gdiplus::Color(ScaleWaveAlpha(212.0f, fade), 7, 11, 19));
+  g.FillRectangle(&backdrop, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
+
+  Gdiplus::REAL cx = (Gdiplus::REAL)w * 0.5f;
+  Gdiplus::REAL cy = (Gdiplus::REAL)h * 0.44f;
+
+  // Expanding sonar shockwave rings
+  for (int i = 0; i < 4; i++) {
+    float frac = fmodf(animPhase * 0.22f + (float)i * 0.25f, 1.0f);
+    Gdiplus::REAL rad = (Gdiplus::REAL)MulDiv(150, dpi, 96) +
+                        frac * (Gdiplus::REAL)MulDiv(260, dpi, 96);
+    BYTE ra = ScaleWaveAlpha(120.0f * (1.0f - frac), fade);
+    Gdiplus::Pen rp(
+        Gdiplus::Color(ra, accentCol.GetR(), accentCol.GetG(),
+                       accentCol.GetB()),
+        2.0f);
+    g.DrawEllipse(&rp, cx - rad, cy - rad, rad * 2.0f, rad * 2.0f);
+  }
+
+  // Hero progress dial ring around percentage readout
+  Gdiplus::REAL ringR = (Gdiplus::REAL)MulDiv(155, dpi, 96);
+  Gdiplus::Pen trackPen(
+      Gdiplus::Color(ScaleWaveAlpha(56.0f, fade), 255, 255, 255),
+      (Gdiplus::REAL)MulDiv(10, dpi, 96));
+  trackPen.SetStartCap(Gdiplus::LineCapRound);
+  trackPen.SetEndCap(Gdiplus::LineCapRound);
+  g.DrawArc(&trackPen, cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f,
+            135.0f, 270.0f);
+
+  float sweep = 270.0f * (std::clamp(displayPctF, 0.0f, 100.0f) / 100.0f);
+  if (sweep > 1.0f) {
+    Gdiplus::Pen sweepPen(accentCol, (Gdiplus::REAL)MulDiv(10, dpi, 96));
+    sweepPen.SetStartCap(Gdiplus::LineCapRound);
+    sweepPen.SetEndCap(Gdiplus::LineCapRound);
+    g.DrawArc(&sweepPen, cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f,
+              135.0f, sweep);
+  }
+}
+
+static void DrawFullAuroraCurtain(Gdiplus::Graphics &g, int w, int h, int dpi,
+                                  float animPhase, float fade,
+                                  float displayPctF) {
+  Gdiplus::SolidBrush sky(
+      Gdiplus::Color(ScaleWaveAlpha(218.0f, fade), 6, 10, 24));
+  g.FillRectangle(&sky, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
+
+  const int steps = 40;
+  for (int band = 0; band < 3; band++) {
+    std::vector<Gdiplus::PointF> pts;
+    pts.reserve(steps + 3);
+    float baseY = (float)h * (0.24f + 0.22f * (float)band);
+    float amp = (float)MulDiv(34 + band * 12, dpi, 96);
+    for (int i = 0; i <= steps; i++) {
+      float u = (float)i / (float)steps;
+      float px = (float)w * u;
+      float py = baseY + amp * sinf(u * 5.2f - animPhase * (0.8f + 0.25f * band));
+      pts.push_back(Gdiplus::PointF(px, py));
+    }
+    pts.push_back(Gdiplus::PointF((float)w, (float)h));
+    pts.push_back(Gdiplus::PointF(0.0f, (float)h));
+
+    Gdiplus::Color topC =
+        (band == 0)
+            ? Gdiplus::Color(ScaleWaveAlpha(78.0f, fade), 16, 185, 129)
+            : ((band == 1)
+                   ? Gdiplus::Color(ScaleWaveAlpha(82.0f, fade), 45, 212, 191)
+                   : Gdiplus::Color(ScaleWaveAlpha(90.0f, fade), 139, 92, 246));
+    Gdiplus::LinearGradientBrush br(
+        Gdiplus::PointF(0.0f, baseY - amp), Gdiplus::PointF(0.0f, (float)h),
+        topC, Gdiplus::Color(0, topC.GetR(), topC.GetG(), topC.GetB()));
+    g.FillPolygon(&br, pts.data(), (INT)pts.size());
+  }
+
+  // Luminous horizontal aurora volume gauge below center
+  Gdiplus::REAL barW = (Gdiplus::REAL)MulDiv(420, dpi, 96);
+  Gdiplus::REAL barH = (Gdiplus::REAL)MulDiv(6, dpi, 96);
+  Gdiplus::REAL bx = ((Gdiplus::REAL)w - barW) * 0.5f;
+  Gdiplus::REAL by = (Gdiplus::REAL)h * 0.72f;
+  Gdiplus::GraphicsPath trackP;
+  AddRoundedRectPath(trackP, bx, by, barW, barH, barH * 0.5f);
+  Gdiplus::SolidBrush tb(Gdiplus::Color(ScaleWaveAlpha(54.0f, fade), 255, 255, 255));
+  g.FillPath(&tb, &trackP);
+  Gdiplus::REAL fillW =
+      std::max<Gdiplus::REAL>(barH, barW * (std::clamp(displayPctF, 0.0f, 100.0f) / 100.0f));
+  Gdiplus::GraphicsPath fillP;
+  AddRoundedRectPath(fillP, bx, by, fillW, barH, barH * 0.5f);
+  Gdiplus::LinearGradientBrush fb(
+      Gdiplus::PointF(bx, by), Gdiplus::PointF(bx + barW, by),
+      Gdiplus::Color(ScaleWaveAlpha(245.0f, fade), 45, 212, 191),
+      Gdiplus::Color(ScaleWaveAlpha(245.0f, fade), 167, 139, 250));
+  g.FillPath(&fb, &fillP);
+}
+
+static void DrawFullWinterFrost(Gdiplus::Graphics &g, int w, int h, int dpi,
+                                float animPhase, float fade,
+                                float displayPctF) {
+  Gdiplus::LinearGradientBrush nightGrad(
+      Gdiplus::PointF(0.0f, 0.0f), Gdiplus::PointF((Gdiplus::REAL)w, (Gdiplus::REAL)h),
+      Gdiplus::Color(ScaleWaveAlpha(224.0f, fade), 7, 26, 19),
+      Gdiplus::Color(ScaleWaveAlpha(224.0f, fade), 36, 12, 20));
+  g.FillRectangle(&nightGrad, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
+
+  // Falling glowing snowflakes across the viewport
+  for (int i = 0; i < 42; i++) {
+    float sx =
+        fmodf((float)w * (fmodf((float)i * 0.37f, 1.0f)) +
+                  sinf(animPhase * 0.8f + (float)i) * (float)MulDiv(18, dpi, 96) +
+                  (float)w,
+              (float)w);
+    float sy = fmodf(((float)h * fmodf((float)i * 0.19f, 1.0f)) +
+                         animPhase * (float)MulDiv(55, dpi, 96),
+                     (float)h);
+    Gdiplus::REAL r = (Gdiplus::REAL)MulDiv((i % 3 == 0) ? 4 : 2, dpi, 96);
+    Gdiplus::Color col =
+        (i % 5 == 0)
+            ? Gdiplus::Color(ScaleWaveAlpha(175.0f, fade), 246, 196, 83)
+            : Gdiplus::Color(ScaleWaveAlpha(165.0f, fade), 240, 248, 255);
+    Gdiplus::SolidBrush sb(col);
+    g.FillEllipse(&sb, sx - r, sy - r, r * 2.0f, r * 2.0f);
+  }
+
+  // Festive gold outer halo arc
+  Gdiplus::REAL cx = (Gdiplus::REAL)w * 0.5f;
+  Gdiplus::REAL cy = (Gdiplus::REAL)h * 0.44f;
+  Gdiplus::REAL ringR = (Gdiplus::REAL)MulDiv(156, dpi, 96);
+  Gdiplus::Pen trackPen(
+      Gdiplus::Color(ScaleWaveAlpha(64.0f, fade), 246, 196, 83),
+      (Gdiplus::REAL)MulDiv(8, dpi, 96));
+  g.DrawEllipse(&trackPen, cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f);
+
+  float sweep = 360.0f * (std::clamp(displayPctF, 0.0f, 100.0f) / 100.0f);
+  if (sweep > 1.0f) {
+    Gdiplus::Pen goldPen(
+        Gdiplus::Color(ScaleWaveAlpha(248.0f, fade), 246, 196, 83),
+        (Gdiplus::REAL)MulDiv(8, dpi, 96));
+    goldPen.SetStartCap(Gdiplus::LineCapRound);
+    goldPen.SetEndCap(Gdiplus::LineCapRound);
+    g.DrawArc(&goldPen, cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f,
+              -90.0f, sweep);
+  }
+}
+
+static void DrawFullAmoledMinimal(Gdiplus::Graphics &g, int w, int h, int dpi,
+                                  float fade, float displayPctF,
+                                  Gdiplus::Color accentCol) {
+  Gdiplus::SolidBrush pitchBlack(
+      Gdiplus::Color(ScaleWaveAlpha(248.0f, fade), 0, 0, 0));
+  g.FillRectangle(&pitchBlack, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
+
+  // Ultra-clean full-width bottom OLED percentage laser line
+  Gdiplus::REAL barH = (Gdiplus::REAL)MulDiv(5, dpi, 96);
+  Gdiplus::SolidBrush trackB(
+      Gdiplus::Color(ScaleWaveAlpha(42.0f, fade), 255, 255, 255));
+  g.FillRectangle(&trackB, 0.0f, (Gdiplus::REAL)h - barH, (Gdiplus::REAL)w,
+                  barH);
+
+  Gdiplus::REAL fillW =
+      (Gdiplus::REAL)w * (std::clamp(displayPctF, 0.0f, 100.0f) / 100.0f);
+  Gdiplus::SolidBrush fillB(accentCol);
+  g.FillRectangle(&fillB, 0.0f, (Gdiplus::REAL)h - barH, fillW, barH);
+}
+
+static void DrawFullSpectrumStage(Gdiplus::Graphics &g, int w, int h, int dpi,
+                                  float animPhase, float fade,
+                                  float displayPctF, Gdiplus::Color accentCol) {
+  Gdiplus::SolidBrush stageBg(
+      Gdiplus::Color(ScaleWaveAlpha(222.0f, fade), 10, 8, 22));
+  g.FillRectangle(&stageBg, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
+
+  // Diagonal spotlight beams
+  Gdiplus::PointF leftBeam[3] = {{0.0f, 0.0f},
+                                 {(Gdiplus::REAL)w * 0.56f, (Gdiplus::REAL)h},
+                                 {(Gdiplus::REAL)w * 0.14f, (Gdiplus::REAL)h}};
+  Gdiplus::LinearGradientBrush lb(
+      Gdiplus::PointF(0.0f, 0.0f), Gdiplus::PointF(0.0f, (Gdiplus::REAL)h),
+      Gdiplus::Color(ScaleWaveAlpha(42.0f, fade), accentCol.GetR(),
+                     accentCol.GetG(), accentCol.GetB()),
+      Gdiplus::Color(0, accentCol.GetR(), accentCol.GetG(), accentCol.GetB()));
+  g.FillPolygon(&lb, leftBeam, 3);
+
+  // 36 mirrored stage equalizer columns along bottom
+  const int bars = 36;
+  Gdiplus::REAL barSpan = (Gdiplus::REAL)w * 0.72f;
+  Gdiplus::REAL startX = ((Gdiplus::REAL)w - barSpan) * 0.5f;
+  Gdiplus::REAL step = barSpan / (Gdiplus::REAL)bars;
+  Gdiplus::REAL bw = step * 0.62f;
+  float litCutoff = (float)bars * (std::clamp(displayPctF, 0.0f, 100.0f) / 100.0f);
+  Gdiplus::REAL floorY = (Gdiplus::REAL)h - (Gdiplus::REAL)MulDiv(42, dpi, 96);
+
+  for (int i = 0; i < bars; i++) {
+    float wave = 0.42f + 0.58f * (0.5f + 0.5f * sinf(animPhase * 2.2f + (float)i * 0.42f));
+    Gdiplus::REAL bh = (Gdiplus::REAL)MulDiv(120, dpi, 96) * wave;
+    Gdiplus::REAL bx = startX + (Gdiplus::REAL)i * step;
+    bool lit = ((float)i <= litCutoff);
+    Gdiplus::Color col =
+        lit ? accentCol
+            : Gdiplus::Color(ScaleWaveAlpha(48.0f, fade), 148, 163, 184);
+    Gdiplus::GraphicsPath bp;
+    AddRoundedRectPath(bp, bx, floorY - bh, bw, bh, bw * 0.4f);
+    Gdiplus::SolidBrush bb(col);
+    g.FillPath(&bb, &bp);
+  }
+}
+
 static void RenderFullScreenOverlayContent(Gdiplus::Graphics &g,
                                            const FullScreenState *state,
                                            float surgeT, float animPhase,
@@ -2459,58 +2667,97 @@ static void RenderFullScreenOverlayContent(Gdiplus::Graphics &g,
   int targetPct = std::clamp(state->payload.volumePercent, 0, 100);
   float tClamp = std::clamp(surgeT, 0.0f, 1.0f);
   float easedSurge = 1.0f - powf(1.0f - tClamp, 3.0f);
-  int displayPct =
-      (tClamp >= 0.999f)
-          ? targetPct
-          : std::clamp((int)std::lround((float)targetPct * easedSurge), 0, 100);
+  float displayPctF = (tClamp >= 0.999f)
+                          ? (float)targetPct
+                          : ((float)targetPct * easedSurge);
+  int displayPct = std::clamp((int)std::lround(displayPctF), 0, 100);
   bool isClamped = (state->payload.accent == HudAccent::LimitAmber);
-  (void)animPhase;
-
-  Gdiplus::SolidBrush backdrop(
-      Gdiplus::Color(ScaleWaveAlpha(204.0f, fade), 6, 10, 18));
-  g.FillRectangle(&backdrop, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
 
   Gdiplus::Color accentCol =
-      isClamped ? Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 255, 185, 0)
+      isClamped ? Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 255, 195, 40)
                 : Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 63, 215, 118);
+  Gdiplus::REAL pctSizeDip = 104.0f;
+  Gdiplus::REAL centerY = (Gdiplus::REAL)h * 0.44f;
+
+  switch (state->payload.style) {
+  case FullScreenAnimStyle::AuroraCurtain:
+    if (!isClamped) {
+      accentCol = Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 45, 212, 191);
+    }
+    DrawFullAuroraCurtain(g, w, h, dpi, animPhase, fade, displayPctF);
+    pctSizeDip = 114.0f;
+    break;
+  case FullScreenAnimStyle::WinterFrost:
+    accentCol = Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 246, 196, 83);
+    DrawFullWinterFrost(g, w, h, dpi, animPhase, fade, displayPctF);
+    pctSizeDip = 96.0f;
+    break;
+  case FullScreenAnimStyle::AmoledMinimal:
+    if (!isClamped) {
+      accentCol = Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 0, 232, 255);
+    }
+    DrawFullAmoledMinimal(g, w, h, dpi, fade, displayPctF, accentCol);
+    pctSizeDip = 128.0f;
+    centerY = (Gdiplus::REAL)h * 0.46f;
+    break;
+  case FullScreenAnimStyle::SpectrumStage:
+    if (!isClamped) {
+      accentCol = Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 129, 140, 248);
+    }
+    DrawFullSpectrumStage(g, w, h, dpi, animPhase, fade, displayPctF,
+                          accentCol);
+    pctSizeDip = 112.0f;
+    centerY = (Gdiplus::REAL)h * 0.36f;
+    break;
+  case FullScreenAnimStyle::CinematicRing:
+  default:
+    DrawFullCinematicRing(g, w, h, dpi, animPhase, fade, displayPctF,
+                          accentCol);
+    pctSizeDip = 96.0f;
+    break;
+  }
 
   Gdiplus::FontFamily ff(L"Segoe UI");
   Gdiplus::StringFormat fmt;
   fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
   fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+  fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+  fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
   Gdiplus::REAL cx = (Gdiplus::REAL)w * 0.5f;
-  Gdiplus::REAL cy = (Gdiplus::REAL)h * 0.5f;
-
-  Gdiplus::Font pctFont(&ff, (Gdiplus::REAL)MulDiv(92, dpi, 96),
+  Gdiplus::Font pctFont(&ff, pctSizeDip * (Gdiplus::REAL)dpi / 96.0f,
                         Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
   Gdiplus::SolidBrush pctBrush(
-      Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 250, 252, 255));
+      Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 252, 254, 255));
   std::wstring pctStr = std::to_wstring(displayPct) + L"%";
-  Gdiplus::RectF pctRect(cx - (Gdiplus::REAL)MulDiv(240, dpi, 96),
-                         cy - (Gdiplus::REAL)MulDiv(76, dpi, 96),
-                         (Gdiplus::REAL)MulDiv(480, dpi, 96),
-                         (Gdiplus::REAL)MulDiv(120, dpi, 96));
+  Gdiplus::RectF pctRect(cx - (Gdiplus::REAL)MulDiv(260, dpi, 96),
+                         centerY - (Gdiplus::REAL)MulDiv(76, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(520, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(152, dpi, 96));
   g.DrawString(pctStr.c_str(), -1, &pctFont, pctRect, &fmt, &pctBrush);
 
-  Gdiplus::Font devFont(&ff, (Gdiplus::REAL)MulDiv(22, dpi, 96),
+  Gdiplus::REAL infoTop = (state->payload.style == FullScreenAnimStyle::CinematicRing ||
+                           state->payload.style == FullScreenAnimStyle::WinterFrost)
+                              ? (centerY + (Gdiplus::REAL)MulDiv(182, dpi, 96))
+                              : (centerY + (Gdiplus::REAL)MulDiv(84, dpi, 96));
+
+  Gdiplus::Font devFont(&ff, (Gdiplus::REAL)MulDiv(24, dpi, 96),
                         Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
   Gdiplus::SolidBrush devBrush(accentCol);
-  Gdiplus::RectF devRect(cx - (Gdiplus::REAL)MulDiv(360, dpi, 96),
-                         cy + (Gdiplus::REAL)MulDiv(46, dpi, 96),
-                         (Gdiplus::REAL)MulDiv(720, dpi, 96),
-                         (Gdiplus::REAL)MulDiv(40, dpi, 96));
+  Gdiplus::RectF devRect(cx - (Gdiplus::REAL)MulDiv(420, dpi, 96), infoTop,
+                         (Gdiplus::REAL)MulDiv(840, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(38, dpi, 96));
   g.DrawString(state->payload.deviceName.c_str(), -1, &devFont, devRect, &fmt,
                &devBrush);
 
-  Gdiplus::Font subFont(&ff, (Gdiplus::REAL)MulDiv(15, dpi, 96),
+  Gdiplus::Font subFont(&ff, (Gdiplus::REAL)MulDiv(16, dpi, 96),
                         Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
   Gdiplus::SolidBrush subBrush(
-      Gdiplus::Color(ScaleWaveAlpha(210.0f, fade), 196, 208, 224));
-  Gdiplus::RectF subRect(cx - (Gdiplus::REAL)MulDiv(360, dpi, 96),
-                         cy + (Gdiplus::REAL)MulDiv(84, dpi, 96),
-                         (Gdiplus::REAL)MulDiv(720, dpi, 96),
-                         (Gdiplus::REAL)MulDiv(30, dpi, 96));
+      Gdiplus::Color(ScaleWaveAlpha(215.0f, fade), 205, 215, 232));
+  Gdiplus::RectF subRect(cx - (Gdiplus::REAL)MulDiv(420, dpi, 96),
+                         infoTop + (Gdiplus::REAL)MulDiv(40, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(840, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(28, dpi, 96));
   g.DrawString(state->payload.subtitle.c_str(), -1, &subFont, subRect, &fmt,
                &subBrush);
 }
