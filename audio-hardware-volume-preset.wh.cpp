@@ -134,10 +134,12 @@ Select](https://windhawk.net/mods/voicemeeter-auto-output-select)
     $description: 'Shows a compact notification pill in your chosen screen corner when a device connects, disconnects, hits a volume limit, or has an output switch blocked.'
   - theme: dark
     $name: 'Theme'
-    $description: 'Choose Dark, Light, Midnight Blue, or High Contrast theme for the Mini-HUD notification pill.'
+    $description: 'Choose visual styling for the Mini-HUD notification pill.'
     $options:
     - dark: Dark theme
     - light: Light theme
+    - win11: Windows 11 Mica
+    - win10: Windows 10 Sharp
     - midnight: Midnight Blue
     - highContrast: High Contrast
   - durationMs: 1500
@@ -257,6 +259,8 @@ enum class HudCorner {
 enum class HudTheme {
   Dark,
   Light,
+  Win11Mica,
+  Win10Sharp,
   Midnight,
   HighContrast,
 };
@@ -465,8 +469,12 @@ struct HudWindowState {
 static void AddRoundedRectPath(Gdiplus::GraphicsPath &path, Gdiplus::REAL x,
                                Gdiplus::REAL y, Gdiplus::REAL w,
                                Gdiplus::REAL h, Gdiplus::REAL radius) {
-  Gdiplus::REAL d = radius * 2.0f;
   path.Reset();
+  if (radius < 1.0f) {
+    path.AddRectangle(Gdiplus::RectF(x, y, w, h));
+    return;
+  }
+  Gdiplus::REAL d = radius * 2.0f;
   path.AddArc(x, y, d, d, 180.0f, 90.0f);
   path.AddArc(x + w - d, y, d, d, 270.0f, 90.0f);
   path.AddArc(x + w - d, y + h - d, d, d, 0.0f, 90.0f);
@@ -613,6 +621,28 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
     p.subColor = Gdiplus::Color(255, 84, 96, 114);
     p.trackColor = Gdiplus::Color(42, 0, 0, 0);
     break;
+  case HudTheme::Win11Mica:
+    p.bgTopColor = Gdiplus::Color(246, 36, 41, 52);
+    p.bgBottomColor = Gdiplus::Color(246, 26, 30, 39);
+    p.borderColor = Gdiplus::Color(68, 255, 255, 255);
+    p.innerRimColor = Gdiplus::Color(28, 255, 255, 255);
+    p.glossColor = Gdiplus::Color(22, 255, 255, 255);
+    p.titleColor = Gdiplus::Color(255, 249, 250, 252);
+    p.subColor = Gdiplus::Color(255, 178, 188, 204);
+    p.trackColor = Gdiplus::Color(52, 255, 255, 255);
+    break;
+  case HudTheme::Win10Sharp:
+    p.style = HudSurfaceStyle::SharpWin10;
+    p.cornerRadiusDip = 0;
+    p.badgeRadiusDip = 0;
+    p.barSquare = true;
+    p.bgTopColor = Gdiplus::Color(252, 31, 31, 31);
+    p.bgBottomColor = Gdiplus::Color(252, 31, 31, 31);
+    p.borderColor = Gdiplus::Color(255, 68, 68, 68);
+    p.titleColor = Gdiplus::Color(255, 255, 255, 255);
+    p.subColor = Gdiplus::Color(255, 186, 186, 186);
+    p.trackColor = Gdiplus::Color(56, 255, 255, 255);
+    break;
   case HudTheme::Midnight:
     p.bgTopColor = Gdiplus::Color(248, 17, 26, 48);
     p.bgBottomColor = Gdiplus::Color(248, 12, 18, 34);
@@ -675,6 +705,11 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
     p.badgeBorderColor = light ? Gdiplus::Color(86, 16, 124, 16)
                                : Gdiplus::Color(96, 63, 185, 80);
     break;
+  }
+
+  if (theme == HudTheme::Win11Mica) {
+    p.ambientTint = Gdiplus::Color(28, p.accentColor.GetR(),
+                                   p.accentColor.GetG(), p.accentColor.GetB());
   }
 
   return p;
@@ -1385,6 +1420,10 @@ static void LoadSettings(bool settingsChanged) {
       WindhawkUtils::StringSetting::make(L"miniHud.theme");
   if (wcscmp(hudThemeSetting.get(), L"light") == 0) {
     g_hudTheme = HudTheme::Light;
+  } else if (wcscmp(hudThemeSetting.get(), L"win11") == 0) {
+    g_hudTheme = HudTheme::Win11Mica;
+  } else if (wcscmp(hudThemeSetting.get(), L"win10") == 0) {
+    g_hudTheme = HudTheme::Win10Sharp;
   } else if (wcscmp(hudThemeSetting.get(), L"midnight") == 0) {
     g_hudTheme = HudTheme::Midnight;
   } else if (wcscmp(hudThemeSetting.get(), L"highContrast") == 0) {
