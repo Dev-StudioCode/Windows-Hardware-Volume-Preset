@@ -152,6 +152,7 @@ Select](https://windhawk.net/mods/voicemeeter-auto-output-select)
     - midnight: Midnight Blue
     - highContrast: High Contrast
     - christmas: Winter Christmas
+    - amoled: AMOLED Pitch Black
   - coolAnimation: true
     $name: 'Cool animations (Spring slide & live soundwave)'
     $description: 'Enables smooth spring slide-in/out motion, animated volume bar sweep, and subtle acoustic equalizer bars inside the Mini-HUD pill.'
@@ -285,6 +286,7 @@ enum class HudTheme {
   Midnight,
   HighContrast,
   WinterChristmas,
+  Amoled,
 };
 
 enum class HudAccent {
@@ -793,6 +795,16 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
     p.subColor = Gdiplus::Color(255, 192, 224, 210);
     p.trackColor = Gdiplus::Color(56, 246, 196, 83);
     break;
+  case HudTheme::Amoled:
+    p.cornerRadiusDip = 13;
+    p.bgTopColor = Gdiplus::Color(255, 0, 0, 0);
+    p.bgBottomColor = Gdiplus::Color(255, 0, 0, 0);
+    p.borderColor = Gdiplus::Color(150, 255, 255, 255);
+    p.borderWidth = 1.2f;
+    p.titleColor = Gdiplus::Color(255, 255, 255, 255);
+    p.subColor = Gdiplus::Color(255, 178, 188, 204);
+    p.trackColor = Gdiplus::Color(54, 255, 255, 255);
+    break;
   case HudTheme::Dark:
   default:
     p.bgTopColor = Gdiplus::Color(252, 0, 0, 0);
@@ -842,6 +854,11 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
 
   if (theme == HudTheme::Win11Mica || theme == HudTheme::DarkAcrylic) {
     p.ambientTint = Gdiplus::Color(28, p.accentColor.GetR(),
+                                   p.accentColor.GetG(), p.accentColor.GetB());
+  } else if (theme == HudTheme::Amoled) {
+    p.borderColor = Gdiplus::Color(150, p.accentColor.GetR(),
+                                   p.accentColor.GetG(), p.accentColor.GetB());
+    p.ambientTint = Gdiplus::Color(20, p.accentColor.GetR(),
                                    p.accentColor.GetG(), p.accentColor.GetB());
   }
 
@@ -2279,6 +2296,8 @@ static void LoadSettings(bool settingsChanged) {
     g_hudTheme = HudTheme::HighContrast;
   } else if (wcscmp(hudThemeSetting.get(), L"christmas") == 0) {
     g_hudTheme = HudTheme::WinterChristmas;
+  } else if (wcscmp(hudThemeSetting.get(), L"amoled") == 0) {
+    g_hudTheme = HudTheme::Amoled;
   } else {
     g_hudTheme = HudTheme::Dark;
   }
