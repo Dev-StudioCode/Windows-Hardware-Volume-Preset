@@ -146,6 +146,12 @@ Select](https://windhawk.net/mods/voicemeeter-auto-output-select)
     - smokedGlass: Smoked Glass
     - midnight: Midnight Blue
     - highContrast: High Contrast
+  - coolAnimation: true
+    $name: 'Cool animations (Spring slide & live soundwave)'
+    $description: 'Enables smooth spring slide-in/out motion, animated volume bar sweep, and subtle acoustic equalizer bars inside the Mini-HUD pill.'
+  - taskbarWave: true
+    $name: 'Taskbar liquid wave animation on plug-in'
+    $description: 'Shows an animated green liquid soundwave overlay across the taskbar filling to the exact preset volume percentage when a device connects.'
   - durationMs: 1500
     $name: 'Display duration (ms)'
     $description: 'How long the notification pill stays visible before fading out (500 to 5000 ms).'
@@ -183,6 +189,7 @@ Select](https://windhawk.net/mods/voicemeeter-auto-output-select)
 
 
 #include <algorithm>
+#include <cmath>
 #include <cwctype>
 #include <deque>
 #include <string>
@@ -289,6 +296,7 @@ struct HudToastPayload {
   int durationMs;
   HudCorner corner;
   HudTheme theme;
+  bool coolAnimation;
 };
 
 // Global Configuration & State
@@ -302,6 +310,8 @@ static BOOL g_applyOnStartup = TRUE;
 static BOOL g_preventOutputAutoSwitch = FALSE;
 static BOOL g_liveCeilingLock = FALSE;
 static BOOL g_showHudToast = TRUE;
+static BOOL g_coolAnimation = TRUE;
+static BOOL g_taskbarWave = TRUE;
 static int g_hudDurationMs = 1500;
 static HudCorner g_hudCorner = HudCorner::BottomRight;
 static HudTheme g_hudTheme = HudTheme::Dark;
@@ -1235,6 +1245,7 @@ static void ShowHudNotification(const std::wstring &title,
   int durationMs = g_hudDurationMs;
   HudCorner corner = g_hudCorner;
   HudTheme theme = g_hudTheme;
+  bool coolAnimation = (g_coolAnimation != FALSE);
   ReleaseSRWLockShared(&g_lock);
 
   if (!enabled) {
@@ -1251,7 +1262,8 @@ static void ShowHudNotification(const std::wstring &title,
 
   HudToastPayload *payload =
       new HudToastPayload{title,  subtitle,   badgeText, volumePercent,
-                          accent, durationMs, corner,    theme};
+                          accent, durationMs, corner,    theme,
+                          coolAnimation};
   if (!PostMessageW(hwnd, WM_APP_SHOW_HUD, 0, (LPARAM)payload)) {
     delete payload;
   }
@@ -1473,6 +1485,8 @@ static void LoadSettings(bool settingsChanged) {
   g_preventOutputAutoSwitch = Wh_GetIntSetting(L"preventOutputAutoSwitch");
   g_liveCeilingLock = Wh_GetIntSetting(L"liveCeilingLock");
   g_showHudToast = Wh_GetIntSetting(L"miniHud.enabled");
+  g_coolAnimation = Wh_GetIntSetting(L"miniHud.coolAnimation");
+  g_taskbarWave = Wh_GetIntSetting(L"miniHud.taskbarWave");
   WindhawkUtils::StringSetting hudThemeSetting =
       WindhawkUtils::StringSetting::make(L"miniHud.theme");
   if (wcscmp(hudThemeSetting.get(), L"light") == 0) {
@@ -1537,6 +1551,8 @@ static void LoadSettings(bool settingsChanged) {
   BOOL applyStartup = g_applyOnStartup;
   BOOL preventSwitch = g_preventOutputAutoSwitch;
   BOOL liveCeiling = g_liveCeilingLock;
+  BOOL coolAnim = g_coolAnimation;
+  BOOL taskbarWave = g_taskbarWave;
   size_t rulesCount = g_rules.size();
 
   ReleaseSRWLockExclusive(&g_lock);
@@ -1549,9 +1565,9 @@ static void LoadSettings(bool settingsChanged) {
   Wh_Log(
       L"Settings loaded. Default Vol: %d%%, Min Limit: %d%%, Max Limit: %d%%, "
       L"Apply All: %d, Startup: %d, Prevent Switch: %d, Live Ceiling: %d, "
-      L"Rules count: %zu",
+      L"Cool Anim: %d, Taskbar Wave: %d, Rules count: %zu",
       defVol, minLimit, maxLimit, applyAll, applyStartup, preventSwitch,
-      liveCeiling, rulesCount);
+      liveCeiling, coolAnim, taskbarWave, rulesCount);
 
   if (settingsChanged && g_hWorkEvent) {
     QueueAudioEvent(AudioEventType::RefreshCeilingMonitor, NULL, eMultimedia);
