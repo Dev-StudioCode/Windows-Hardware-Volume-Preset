@@ -141,6 +141,9 @@ Select](https://windhawk.net/mods/voicemeeter-auto-output-select)
     - win11: Windows 11 Mica
     - win10: Windows 10 Sharp
     - win7Aero: Windows 7 Aero Glass
+    - acrylic: Dark Acrylic
+    - frostedGlass: Frosted Ice Glass
+    - smokedGlass: Smoked Glass
     - midnight: Midnight Blue
     - highContrast: High Contrast
   - durationMs: 1500
@@ -263,6 +266,9 @@ enum class HudTheme {
   Win11Mica,
   Win10Sharp,
   Win7Aero,
+  DarkAcrylic,
+  FrostedGlass,
+  SmokedGlass,
   Midnight,
   HighContrast,
 };
@@ -612,7 +618,8 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
   p.innerRimColor = Gdiplus::Color(0, 0, 0, 0);
   p.glossColor = Gdiplus::Color(0, 0, 0, 0);
   p.ambientTint = Gdiplus::Color(0, 0, 0, 0);
-  bool light = (theme == HudTheme::Light || theme == HudTheme::Win7Aero);
+  bool light = (theme == HudTheme::Light || theme == HudTheme::Win7Aero ||
+                theme == HudTheme::FrostedGlass);
 
   switch (theme) {
   case HudTheme::Light:
@@ -657,6 +664,41 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
     p.titleColor = Gdiplus::Color(255, 10, 24, 44);
     p.subColor = Gdiplus::Color(255, 36, 62, 92);
     p.trackColor = Gdiplus::Color(56, 16, 40, 72);
+    break;
+  case HudTheme::DarkAcrylic:
+    p.style = HudSurfaceStyle::Acrylic;
+    p.bgTopColor = Gdiplus::Color(216, 28, 32, 40);
+    p.bgBottomColor = Gdiplus::Color(224, 18, 21, 28);
+    p.borderColor = Gdiplus::Color(92, 255, 255, 255);
+    p.innerRimColor = Gdiplus::Color(32, 255, 255, 255);
+    p.glossColor = Gdiplus::Color(24, 255, 255, 255);
+    p.titleColor = Gdiplus::Color(255, 246, 249, 255);
+    p.subColor = Gdiplus::Color(255, 174, 186, 204);
+    p.trackColor = Gdiplus::Color(54, 255, 255, 255);
+    break;
+  case HudTheme::FrostedGlass:
+    p.style = HudSurfaceStyle::Frosted;
+    p.cornerRadiusDip = 13;
+    p.bgTopColor = Gdiplus::Color(218, 240, 248, 255);
+    p.bgBottomColor = Gdiplus::Color(208, 216, 232, 248);
+    p.borderColor = Gdiplus::Color(120, 120, 160, 200);
+    p.innerRimColor = Gdiplus::Color(195, 255, 255, 255);
+    p.glossColor = Gdiplus::Color(95, 255, 255, 255);
+    p.titleColor = Gdiplus::Color(255, 18, 28, 44);
+    p.subColor = Gdiplus::Color(255, 62, 82, 110);
+    p.trackColor = Gdiplus::Color(48, 20, 40, 70);
+    break;
+  case HudTheme::SmokedGlass:
+    p.style = HudSurfaceStyle::Frosted;
+    p.cornerRadiusDip = 14;
+    p.bgTopColor = Gdiplus::Color(188, 12, 15, 22);
+    p.bgBottomColor = Gdiplus::Color(198, 6, 8, 14);
+    p.borderColor = Gdiplus::Color(86, 255, 255, 255);
+    p.innerRimColor = Gdiplus::Color(64, 255, 255, 255);
+    p.glossColor = Gdiplus::Color(36, 255, 255, 255);
+    p.titleColor = Gdiplus::Color(255, 255, 255, 255);
+    p.subColor = Gdiplus::Color(255, 188, 198, 214);
+    p.trackColor = Gdiplus::Color(58, 255, 255, 255);
     break;
   case HudTheme::Midnight:
     p.bgTopColor = Gdiplus::Color(248, 17, 26, 48);
@@ -722,7 +764,7 @@ static HudThemePalette GetHudThemePalette(HudTheme theme, HudAccent accent) {
     break;
   }
 
-  if (theme == HudTheme::Win11Mica) {
+  if (theme == HudTheme::Win11Mica || theme == HudTheme::DarkAcrylic) {
     p.ambientTint = Gdiplus::Color(28, p.accentColor.GetR(),
                                    p.accentColor.GetG(), p.accentColor.GetB());
   }
@@ -1441,6 +1483,12 @@ static void LoadSettings(bool settingsChanged) {
     g_hudTheme = HudTheme::Win10Sharp;
   } else if (wcscmp(hudThemeSetting.get(), L"win7Aero") == 0) {
     g_hudTheme = HudTheme::Win7Aero;
+  } else if (wcscmp(hudThemeSetting.get(), L"acrylic") == 0) {
+    g_hudTheme = HudTheme::DarkAcrylic;
+  } else if (wcscmp(hudThemeSetting.get(), L"frostedGlass") == 0) {
+    g_hudTheme = HudTheme::FrostedGlass;
+  } else if (wcscmp(hudThemeSetting.get(), L"smokedGlass") == 0) {
+    g_hudTheme = HudTheme::SmokedGlass;
   } else if (wcscmp(hudThemeSetting.get(), L"midnight") == 0) {
     g_hudTheme = HudTheme::Midnight;
   } else if (wcscmp(hudThemeSetting.get(), L"highContrast") == 0) {
