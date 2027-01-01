@@ -2755,62 +2755,148 @@ static void DrawFullAmoledMinimal(Gdiplus::Graphics &g, int w, int h, int dpi,
                                   float fade, float displayPctF,
                                   Gdiplus::Color accentCol) {
   Gdiplus::SolidBrush pitchBlack(
-      Gdiplus::Color(ScaleWaveAlpha(248.0f, fade), 0, 0, 0));
+      Gdiplus::Color(ScaleWaveAlpha(250.0f, fade), 0, 0, 0));
   g.FillRectangle(&pitchBlack, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
 
-  // Ultra-clean full-width bottom OLED percentage laser line
-  Gdiplus::REAL barH = (Gdiplus::REAL)MulDiv(5, dpi, 96);
-  Gdiplus::SolidBrush trackB(
-      Gdiplus::Color(ScaleWaveAlpha(42.0f, fade), 255, 255, 255));
-  g.FillRectangle(&trackB, 0.0f, (Gdiplus::REAL)h - barH, (Gdiplus::REAL)w,
-                  barH);
+  // Subtle corner framing lines for mastering-console OLED aesthetic
+  Gdiplus::REAL m = (Gdiplus::REAL)MulDiv(36, dpi, 96);
+  Gdiplus::REAL arm = (Gdiplus::REAL)MulDiv(28, dpi, 96);
+  Gdiplus::Pen framePen(
+      Gdiplus::Color(ScaleWaveAlpha(90.0f, fade), 255, 255, 255), 1.2f);
+  g.DrawLine(&framePen, m, m, m + arm, m);
+  g.DrawLine(&framePen, m, m, m, m + arm);
+  g.DrawLine(&framePen, (Gdiplus::REAL)w - m - arm, m, (Gdiplus::REAL)w - m, m);
+  g.DrawLine(&framePen, (Gdiplus::REAL)w - m, m, (Gdiplus::REAL)w - m, m + arm);
+  g.DrawLine(&framePen, m, (Gdiplus::REAL)h - m, m + arm, (Gdiplus::REAL)h - m);
+  g.DrawLine(&framePen, m, (Gdiplus::REAL)h - m - arm, m, (Gdiplus::REAL)h - m);
+  g.DrawLine(&framePen, (Gdiplus::REAL)w - m - arm, (Gdiplus::REAL)h - m,
+             (Gdiplus::REAL)w - m, (Gdiplus::REAL)h - m);
+  g.DrawLine(&framePen, (Gdiplus::REAL)w - m, (Gdiplus::REAL)h - m - arm,
+             (Gdiplus::REAL)w - m, (Gdiplus::REAL)h - m);
 
-  Gdiplus::REAL fillW =
-      (Gdiplus::REAL)w * (std::clamp(displayPctF, 0.0f, 100.0f) / 100.0f);
-  Gdiplus::SolidBrush fillB(accentCol);
-  g.FillRectangle(&fillB, 0.0f, (Gdiplus::REAL)h - barH, fillW, barH);
+  // Centered precision OLED volume ruler + laser bar
+  float pctClamped = std::clamp(displayPctF, 0.0f, 100.0f);
+  Gdiplus::REAL barW = (Gdiplus::REAL)MulDiv(540, dpi, 96);
+  Gdiplus::REAL bx = ((Gdiplus::REAL)w - barW) * 0.5f;
+  Gdiplus::REAL by = (Gdiplus::REAL)h * 0.72f;
+  Gdiplus::REAL trackH = (Gdiplus::REAL)MulDiv(4, dpi, 96);
+
+  Gdiplus::SolidBrush trackB(
+      Gdiplus::Color(ScaleWaveAlpha(44.0f, fade), 255, 255, 255));
+  g.FillRectangle(&trackB, bx, by, barW, trackH);
+
+  Gdiplus::REAL fillW = barW * (pctClamped / 100.0f);
+  if (fillW > 1.0f) {
+    Gdiplus::SolidBrush fillB(accentCol);
+    g.FillRectangle(&fillB, bx, by, fillW, trackH);
+    DrawFullRadialAura(
+        g, bx + fillW, by + trackH * 0.5f, (Gdiplus::REAL)MulDiv(24, dpi, 96),
+        (Gdiplus::REAL)MulDiv(16, dpi, 96),
+        Gdiplus::Color(ScaleWaveAlpha(175.0f, fade), accentCol.GetR(),
+                       accentCol.GetG(), accentCol.GetB()));
+  }
+
+  for (int t = 0; t <= 20; t++) {
+    Gdiplus::REAL tx = bx + barW * ((float)t / 20.0f);
+    bool major = (t % 5 == 0);
+    Gdiplus::REAL th = (Gdiplus::REAL)MulDiv(major ? 10 : 5, dpi, 96);
+    bool lit = ((float)t * 5.0f <= pctClamped + 0.5f);
+    Gdiplus::Pen tp(
+        lit ? accentCol
+            : Gdiplus::Color(ScaleWaveAlpha(65.0f, fade), 255, 255, 255),
+        major ? 1.5f : 1.0f);
+    g.DrawLine(&tp, tx, by + trackH + (Gdiplus::REAL)MulDiv(6, dpi, 96), tx,
+               by + trackH + (Gdiplus::REAL)MulDiv(6, dpi, 96) + th);
+  }
 }
 
 static void DrawFullSpectrumStage(Gdiplus::Graphics &g, int w, int h, int dpi,
                                   float animPhase, float fade,
                                   float displayPctF, Gdiplus::Color accentCol) {
-  Gdiplus::SolidBrush stageBg(
-      Gdiplus::Color(ScaleWaveAlpha(222.0f, fade), 10, 8, 22));
+  Gdiplus::LinearGradientBrush stageBg(
+      Gdiplus::PointF(0.0f, 0.0f), Gdiplus::PointF(0.0f, (Gdiplus::REAL)h),
+      Gdiplus::Color(ScaleWaveAlpha(232.0f, fade), 7, 6, 18),
+      Gdiplus::Color(ScaleWaveAlpha(244.0f, fade), 14, 10, 32));
   g.FillRectangle(&stageBg, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
 
-  // Diagonal spotlight beams
-  Gdiplus::PointF leftBeam[3] = {{0.0f, 0.0f},
-                                 {(Gdiplus::REAL)w * 0.56f, (Gdiplus::REAL)h},
-                                 {(Gdiplus::REAL)w * 0.14f, (Gdiplus::REAL)h}};
+  // Dual crossing animated concert spotlight beams
+  float sway = sinf(animPhase * 0.7f) * (float)w * 0.06f;
+  Gdiplus::PointF leftBeam[3] = {
+      {0.0f, 0.0f},
+      {(Gdiplus::REAL)w * 0.62f + sway, (Gdiplus::REAL)h},
+      {(Gdiplus::REAL)w * 0.22f + sway, (Gdiplus::REAL)h}};
   Gdiplus::LinearGradientBrush lb(
       Gdiplus::PointF(0.0f, 0.0f), Gdiplus::PointF(0.0f, (Gdiplus::REAL)h),
-      Gdiplus::Color(ScaleWaveAlpha(42.0f, fade), accentCol.GetR(),
+      Gdiplus::Color(ScaleWaveAlpha(46.0f, fade), accentCol.GetR(),
                      accentCol.GetG(), accentCol.GetB()),
       Gdiplus::Color(0, accentCol.GetR(), accentCol.GetG(), accentCol.GetB()));
   g.FillPolygon(&lb, leftBeam, 3);
 
-  // 36 mirrored stage equalizer columns along bottom
-  const int bars = 36;
-  Gdiplus::REAL barSpan = (Gdiplus::REAL)w * 0.72f;
+  Gdiplus::PointF rightBeam[3] = {
+      {(Gdiplus::REAL)w, 0.0f},
+      {(Gdiplus::REAL)w * 0.78f - sway, (Gdiplus::REAL)h},
+      {(Gdiplus::REAL)w * 0.38f - sway, (Gdiplus::REAL)h}};
+  Gdiplus::LinearGradientBrush rb(
+      Gdiplus::PointF((Gdiplus::REAL)w, 0.0f),
+      Gdiplus::PointF(0.0f, (Gdiplus::REAL)h),
+      Gdiplus::Color(ScaleWaveAlpha(38.0f, fade), 217, 70, 239),
+      Gdiplus::Color(0, 217, 70, 239));
+  g.FillPolygon(&rb, rightBeam, 3);
+
+  // 48 high-density equalizer bars with floating peak caps + stage reflection
+  const int bars = 48;
+  Gdiplus::REAL barSpan = (Gdiplus::REAL)w * 0.78f;
   Gdiplus::REAL startX = ((Gdiplus::REAL)w - barSpan) * 0.5f;
   Gdiplus::REAL step = barSpan / (Gdiplus::REAL)bars;
-  Gdiplus::REAL bw = step * 0.62f;
-  float litCutoff = (float)bars * (std::clamp(displayPctF, 0.0f, 100.0f) / 100.0f);
-  Gdiplus::REAL floorY = (Gdiplus::REAL)h - (Gdiplus::REAL)MulDiv(42, dpi, 96);
+  Gdiplus::REAL bw = step * 0.64f;
+  float litCutoff =
+      (float)bars * (std::clamp(displayPctF, 0.0f, 100.0f) / 100.0f);
+  Gdiplus::REAL floorY = (Gdiplus::REAL)h - (Gdiplus::REAL)MulDiv(74, dpi, 96);
+  Gdiplus::REAL capH = (Gdiplus::REAL)MulDiv(3, dpi, 96);
 
+  Gdiplus::SolidBrush capBrush(
+      Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 245, 250, 255));
   for (int i = 0; i < bars; i++) {
-    float wave = 0.42f + 0.58f * (0.5f + 0.5f * sinf(animPhase * 2.2f + (float)i * 0.42f));
-    Gdiplus::REAL bh = (Gdiplus::REAL)MulDiv(120, dpi, 96) * wave;
+    float wave =
+        0.34f + 0.66f * (0.5f + 0.5f * sinf(animPhase * 2.35f + (float)i * 0.38f));
+    Gdiplus::REAL bh = (Gdiplus::REAL)MulDiv(136, dpi, 96) * wave;
     Gdiplus::REAL bx = startX + (Gdiplus::REAL)i * step;
     bool lit = ((float)i <= litCutoff);
-    Gdiplus::Color col =
-        lit ? accentCol
-            : Gdiplus::Color(ScaleWaveAlpha(48.0f, fade), 148, 163, 184);
-    Gdiplus::GraphicsPath bp;
-    AddRoundedRectPath(bp, bx, floorY - bh, bw, bh, bw * 0.4f);
-    Gdiplus::SolidBrush bb(col);
-    g.FillPath(&bb, &bp);
+
+    if (lit) {
+      Gdiplus::LinearGradientBrush barBr(
+          Gdiplus::PointF(bx, floorY - bh), Gdiplus::PointF(bx, floorY),
+          Gdiplus::Color(ScaleWaveAlpha(245.0f, fade), 192, 132, 252),
+          accentCol);
+      Gdiplus::GraphicsPath bp;
+      AddRoundedRectPath(bp, bx, floorY - bh, bw, bh, bw * 0.35f);
+      g.FillPath(&barBr, &bp);
+      g.FillRectangle(&capBrush, bx,
+                      floorY - bh - capH - (Gdiplus::REAL)MulDiv(4, dpi, 96),
+                      bw, capH);
+
+      Gdiplus::LinearGradientBrush reflBr(
+          Gdiplus::PointF(bx, floorY),
+          Gdiplus::PointF(bx, floorY + bh * 0.32f),
+          Gdiplus::Color(ScaleWaveAlpha(62.0f, fade), accentCol.GetR(),
+                         accentCol.GetG(), accentCol.GetB()),
+          Gdiplus::Color(0, accentCol.GetR(), accentCol.GetG(),
+                         accentCol.GetB()));
+      g.FillRectangle(&reflBr, bx, floorY + (Gdiplus::REAL)MulDiv(3, dpi, 96),
+                      bw, bh * 0.32f);
+    } else {
+      Gdiplus::SolidBrush dimB(
+          Gdiplus::Color(ScaleWaveAlpha(46.0f, fade), 148, 163, 184));
+      Gdiplus::GraphicsPath dp;
+      AddRoundedRectPath(dp, bx, floorY - bh * 0.45f, bw, bh * 0.45f,
+                         bw * 0.35f);
+      g.FillPath(&dimB, &dp);
+    }
   }
+
+  Gdiplus::Pen floorPen(
+      Gdiplus::Color(ScaleWaveAlpha(110.0f, fade), 255, 255, 255), 1.2f);
+  g.DrawLine(&floorPen, startX, floorY, startX + barSpan, floorY);
 }
 
 static void DrawFullHeadphoneGlyph(Gdiplus::Graphics &g, Gdiplus::REAL cx,
