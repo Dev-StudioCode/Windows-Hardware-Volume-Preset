@@ -209,6 +209,8 @@ Select](https://windhawk.net/mods/voicemeeter-auto-output-select)
     - winterFrost: Winter Christmas Snowstorm
     - amoledMinimal: AMOLED Minimalist Typography
     - spectrumStage: Concert Spectrum Stage
+    - vinylTurntable: Vinyl Studio Hi-Fi
+    - cyberHud: Cyberpunk Neural HUD
   - durationMs: 1800
     $name: 'Full-screen display duration (ms)'
     $description: 'How long the full-screen overlay stays active when a device connects (800 to 4000 ms).'
@@ -351,6 +353,8 @@ enum class FullScreenAnimStyle {
   WinterFrost,
   AmoledMinimal,
   SpectrumStage,
+  VinylTurntable,
+  CyberHud,
 };
 
 enum class HudAccent {
@@ -2899,6 +2903,172 @@ static void DrawFullSpectrumStage(Gdiplus::Graphics &g, int w, int h, int dpi,
   g.DrawLine(&floorPen, startX, floorY, startX + barSpan, floorY);
 }
 
+static void DrawFullVinylTurntable(Gdiplus::Graphics &g, int w, int h, int dpi,
+                                   float animPhase, float fade,
+                                   float displayPctF, Gdiplus::Color accentCol) {
+  Gdiplus::LinearGradientBrush studioBg(
+      Gdiplus::PointF(0.0f, 0.0f),
+      Gdiplus::PointF((Gdiplus::REAL)w, (Gdiplus::REAL)h),
+      Gdiplus::Color(ScaleWaveAlpha(236.0f, fade), 18, 13, 10),
+      Gdiplus::Color(ScaleWaveAlpha(244.0f, fade), 8, 7, 9));
+  g.FillRectangle(&studioBg, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
+
+  Gdiplus::REAL cx = (Gdiplus::REAL)w * 0.5f;
+  Gdiplus::REAL cy = (Gdiplus::REAL)h * 0.44f;
+  Gdiplus::REAL platterR = (Gdiplus::REAL)MulDiv(178, dpi, 96);
+
+  DrawFullRadialAura(
+      g, cx, cy, platterR * 1.4f, platterR * 1.4f,
+      Gdiplus::Color(ScaleWaveAlpha(52.0f, fade), 245, 158, 11));
+
+  // Brushed aluminum platter outer ring + pitch black vinyl record surface
+  Gdiplus::SolidBrush aluminumRim(
+      Gdiplus::Color(ScaleWaveAlpha(140.0f, fade), 120, 115, 110));
+  g.FillEllipse(&aluminumRim, cx - platterR - 3.0f, cy - platterR - 3.0f,
+                (platterR + 3.0f) * 2.0f, (platterR + 3.0f) * 2.0f);
+
+  Gdiplus::SolidBrush vinylBase(
+      Gdiplus::Color(ScaleWaveAlpha(246.0f, fade), 14, 15, 18));
+  g.FillEllipse(&vinylBase, cx - platterR, cy - platterR, platterR * 2.0f,
+                platterR * 2.0f);
+
+  // Fine concentric vinyl micro-grooves
+  for (int gIdx = 0; gIdx < 12; gIdx++) {
+    Gdiplus::REAL gr = platterR - (Gdiplus::REAL)MulDiv(12 + gIdx * 8, dpi, 96);
+    if (gr <= (Gdiplus::REAL)MulDiv(72, dpi, 96)) {
+      break;
+    }
+    Gdiplus::Pen groovePen(
+        Gdiplus::Color(ScaleWaveAlpha((gIdx % 3 == 0) ? 44.0f : 22.0f, fade),
+                       220, 215, 210),
+        1.0f);
+    g.DrawEllipse(&groovePen, cx - gr, cy - gr, gr * 2.0f, gr * 2.0f);
+  }
+
+  // Spinning specular gloss highlight arcs simulating turntable rotation
+  float spinDeg = fmodf(animPhase * 48.0f, 360.0f);
+  Gdiplus::Pen glossArc1(
+      Gdiplus::Color(ScaleWaveAlpha(62.0f, fade), 255, 245, 220),
+      (Gdiplus::REAL)MulDiv(18, dpi, 96));
+  Gdiplus::REAL gRad = platterR * 0.74f;
+  g.DrawArc(&glossArc1, cx - gRad, cy - gRad, gRad * 2.0f, gRad * 2.0f,
+            spinDeg, 46.0f);
+  g.DrawArc(&glossArc1, cx - gRad, cy - gRad, gRad * 2.0f, gRad * 2.0f,
+            spinDeg + 180.0f, 46.0f);
+
+  // Warm gold & obsidian center vinyl label medallion behind % readout
+  Gdiplus::REAL labelR = (Gdiplus::REAL)MulDiv(96, dpi, 96);
+  Gdiplus::LinearGradientBrush labelBg(
+      Gdiplus::PointF(cx, cy - labelR), Gdiplus::PointF(cx, cy + labelR),
+      Gdiplus::Color(ScaleWaveAlpha(235.0f, fade), 38, 25, 14),
+      Gdiplus::Color(ScaleWaveAlpha(242.0f, fade), 18, 12, 8));
+  g.FillEllipse(&labelBg, cx - labelR, cy - labelR, labelR * 2.0f,
+                labelR * 2.0f);
+  Gdiplus::Pen labelRing(accentCol, 2.2f);
+  g.DrawEllipse(&labelRing, cx - labelR, cy - labelR, labelR * 2.0f,
+                labelR * 2.0f);
+
+  // Brushed chrome tonearm sweeping to match volume % along platter radius
+  Gdiplus::REAL pivotX = cx + platterR + (Gdiplus::REAL)MulDiv(36, dpi, 96);
+  Gdiplus::REAL pivotY = cy - platterR * 0.72f;
+  float pctClamped = std::clamp(displayPctF, 0.0f, 100.0f);
+  float armTargetRad = (132.0f + 28.0f * (pctClamped / 100.0f)) * 3.14159265f / 180.0f;
+  Gdiplus::REAL armLen = platterR * 1.18f;
+  Gdiplus::REAL tipX = pivotX + cosf(armTargetRad) * armLen;
+  Gdiplus::REAL tipY = pivotY + sinf(armTargetRad) * armLen;
+
+  Gdiplus::Pen armPen(
+      Gdiplus::Color(ScaleWaveAlpha(220.0f, fade), 212, 218, 226),
+      (Gdiplus::REAL)MulDiv(5, dpi, 96));
+  armPen.SetStartCap(Gdiplus::LineCapRound);
+  armPen.SetEndCap(Gdiplus::LineCapRound);
+  g.DrawLine(&armPen, pivotX, pivotY, tipX, tipY);
+
+  Gdiplus::REAL pivR = (Gdiplus::REAL)MulDiv(14, dpi, 96);
+  Gdiplus::SolidBrush pivBrush(
+      Gdiplus::Color(ScaleWaveAlpha(240.0f, fade), 54, 58, 66));
+  g.FillEllipse(&pivBrush, pivotX - pivR, pivotY - pivR, pivR * 2.0f,
+                pivR * 2.0f);
+  Gdiplus::Pen pivRing(accentCol, 1.8f);
+  g.DrawEllipse(&pivRing, pivotX - pivR, pivotY - pivR, pivR * 2.0f,
+                pivR * 2.0f);
+}
+
+static void DrawFullCyberHud(Gdiplus::Graphics &g, int w, int h, int dpi,
+                             float animPhase, float fade, float displayPctF,
+                             Gdiplus::Color accentCol) {
+  Gdiplus::LinearGradientBrush cyberBg(
+      Gdiplus::PointF(0.0f, 0.0f),
+      Gdiplus::PointF((Gdiplus::REAL)w, (Gdiplus::REAL)h),
+      Gdiplus::Color(ScaleWaveAlpha(235.0f, fade), 7, 5, 18),
+      Gdiplus::Color(ScaleWaveAlpha(244.0f, fade), 14, 7, 30));
+  g.FillRectangle(&cyberBg, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
+
+  // Subtle holographic visor scanlines across screen
+  Gdiplus::Pen scanPen(
+      Gdiplus::Color(ScaleWaveAlpha(22.0f, fade), 34, 211, 238), 1.0f);
+  int stepY = std::max(4, MulDiv(6, dpi, 96));
+  for (int y = 0; y < h; y += stepY) {
+    g.DrawLine(&scanPen, 0.0f, (Gdiplus::REAL)y, (Gdiplus::REAL)w,
+               (Gdiplus::REAL)y);
+  }
+
+  // Glowing corner optical visor brackets
+  Gdiplus::REAL m = (Gdiplus::REAL)MulDiv(34, dpi, 96);
+  Gdiplus::REAL arm = (Gdiplus::REAL)MulDiv(54, dpi, 96);
+  Gdiplus::Color magCol(ScaleWaveAlpha(210.0f, fade), 217, 70, 239);
+  Gdiplus::Pen cyanPen(accentCol, 2.2f);
+  Gdiplus::Pen magPen(magCol, 2.2f);
+  g.DrawLine(&cyanPen, m, m, m + arm, m);
+  g.DrawLine(&cyanPen, m, m, m, m + arm);
+  g.DrawLine(&magPen, (Gdiplus::REAL)w - m - arm, m, (Gdiplus::REAL)w - m, m);
+  g.DrawLine(&magPen, (Gdiplus::REAL)w - m, m, (Gdiplus::REAL)w - m, m + arm);
+  g.DrawLine(&magPen, m, (Gdiplus::REAL)h - m, m + arm, (Gdiplus::REAL)h - m);
+  g.DrawLine(&magPen, m, (Gdiplus::REAL)h - m - arm, m, (Gdiplus::REAL)h - m);
+  g.DrawLine(&cyanPen, (Gdiplus::REAL)w - m - arm, (Gdiplus::REAL)h - m,
+             (Gdiplus::REAL)w - m, (Gdiplus::REAL)h - m);
+  g.DrawLine(&cyanPen, (Gdiplus::REAL)w - m, (Gdiplus::REAL)h - m - arm,
+             (Gdiplus::REAL)w - m, (Gdiplus::REAL)h - m);
+
+  // 20 angled neon chevron power segments centered below readout
+  const int segs = 20;
+  Gdiplus::REAL barW = (Gdiplus::REAL)MulDiv(560, dpi, 96);
+  Gdiplus::REAL bx = ((Gdiplus::REAL)w - barW) * 0.5f;
+  Gdiplus::REAL by = (Gdiplus::REAL)h * 0.72f;
+  Gdiplus::REAL segStep = barW / (Gdiplus::REAL)segs;
+  Gdiplus::REAL segW = segStep * 0.72f;
+  Gdiplus::REAL segH = (Gdiplus::REAL)MulDiv(16, dpi, 96);
+  Gdiplus::REAL skew = (Gdiplus::REAL)MulDiv(6, dpi, 96);
+  float litCutoff =
+      (float)segs * (std::clamp(displayPctF, 0.0f, 100.0f) / 100.0f);
+  float pulseWave = 0.82f + 0.18f * sinf(animPhase * 4.0f);
+
+  for (int i = 0; i < segs; i++) {
+    Gdiplus::REAL sx = bx + (Gdiplus::REAL)i * segStep;
+    Gdiplus::PointF pts[4] = {{sx + skew, by},
+                              {sx + skew + segW, by},
+                              {sx + segW, by + segH},
+                              {sx, by + segH}};
+    bool lit = ((float)i < litCutoff);
+    if (lit) {
+      float u = (float)i / (float)(segs - 1);
+      BYTE r = (BYTE)std::lround((1.0f - u) * (float)accentCol.GetR() +
+                                 u * 217.0f);
+      BYTE gg = (BYTE)std::lround((1.0f - u) * (float)accentCol.GetG() +
+                                  u * 70.0f);
+      BYTE b = (BYTE)std::lround((1.0f - u) * (float)accentCol.GetB() +
+                                 u * 239.0f);
+      Gdiplus::SolidBrush sb(
+          Gdiplus::Color(ScaleWaveAlpha(240.0f * pulseWave, fade), r, gg, b));
+      g.FillPolygon(&sb, pts, 4);
+    } else {
+      Gdiplus::SolidBrush dimB(
+          Gdiplus::Color(ScaleWaveAlpha(42.0f, fade), 148, 163, 184));
+      g.FillPolygon(&dimB, pts, 4);
+    }
+  }
+}
+
 static void DrawFullHeadphoneGlyph(Gdiplus::Graphics &g, Gdiplus::REAL cx,
                                    Gdiplus::REAL cy, Gdiplus::REAL size,
                                    Gdiplus::Color col) {
@@ -3022,6 +3192,21 @@ static void RenderFullScreenOverlayContent(Gdiplus::Graphics &g,
     pctSizeDip = 112.0f;
     centerY = (Gdiplus::REAL)h * 0.36f;
     break;
+  case FullScreenAnimStyle::VinylTurntable:
+    if (!isClamped) {
+      accentCol = Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 245, 158, 11);
+    }
+    DrawFullVinylTurntable(g, w, h, dpi, animPhase, fade, displayPctF,
+                           accentCol);
+    pctSizeDip = 78.0f;
+    break;
+  case FullScreenAnimStyle::CyberHud:
+    if (!isClamped) {
+      accentCol = Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 34, 211, 238);
+    }
+    DrawFullCyberHud(g, w, h, dpi, animPhase, fade, displayPctF, accentCol);
+    pctSizeDip = 118.0f;
+    break;
   case FullScreenAnimStyle::CinematicRing:
   default:
     DrawFullCinematicRing(g, w, h, dpi, animPhase, fade, displayPctF,
@@ -3060,8 +3245,9 @@ static void RenderFullScreenOverlayContent(Gdiplus::Graphics &g,
       3.5f);
 
   Gdiplus::REAL infoTop = (state->payload.style == FullScreenAnimStyle::CinematicRing ||
-                           state->payload.style == FullScreenAnimStyle::WinterFrost)
-                              ? (centerY + (Gdiplus::REAL)MulDiv(188, dpi, 96))
+                           state->payload.style == FullScreenAnimStyle::WinterFrost ||
+                           state->payload.style == FullScreenAnimStyle::VinylTurntable)
+                              ? (centerY + (Gdiplus::REAL)MulDiv(194, dpi, 96))
                               : (centerY + (Gdiplus::REAL)MulDiv(92, dpi, 96));
 
   std::wstring statusLabel =
@@ -3689,6 +3875,10 @@ static void LoadSettings(bool settingsChanged) {
     g_fullScreenAnimStyle = FullScreenAnimStyle::AmoledMinimal;
   } else if (wcscmp(fullStyleSetting.get(), L"spectrumStage") == 0) {
     g_fullScreenAnimStyle = FullScreenAnimStyle::SpectrumStage;
+  } else if (wcscmp(fullStyleSetting.get(), L"vinylTurntable") == 0) {
+    g_fullScreenAnimStyle = FullScreenAnimStyle::VinylTurntable;
+  } else if (wcscmp(fullStyleSetting.get(), L"cyberHud") == 0) {
+    g_fullScreenAnimStyle = FullScreenAnimStyle::CyberHud;
   } else {
     g_fullScreenAnimStyle = FullScreenAnimStyle::CinematicRing;
   }
