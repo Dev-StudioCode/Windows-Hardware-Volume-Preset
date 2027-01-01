@@ -2665,6 +2665,95 @@ static void DrawFullSpectrumStage(Gdiplus::Graphics &g, int w, int h, int dpi,
   }
 }
 
+static void DrawFullRadialAura(Gdiplus::Graphics &g, Gdiplus::REAL cx,
+                               Gdiplus::REAL cy, Gdiplus::REAL rx,
+                               Gdiplus::REAL ry, Gdiplus::Color centerColor) {
+  if (rx <= 1.0f || ry <= 1.0f || centerColor.GetA() == 0) {
+    return;
+  }
+  Gdiplus::GraphicsPath gp;
+  gp.AddEllipse(cx - rx, cy - ry, rx * 2.0f, ry * 2.0f);
+  Gdiplus::PathGradientBrush pgb(&gp);
+  pgb.SetCenterPoint(Gdiplus::PointF(cx, cy));
+  pgb.SetCenterColor(centerColor);
+  INT count = 1;
+  Gdiplus::Color surround[1] = {Gdiplus::Color(
+      0, centerColor.GetR(), centerColor.GetG(), centerColor.GetB())};
+  pgb.SetSurroundColors(surround, &count);
+  g.FillPath(&pgb, &gp);
+}
+
+static void DrawFullHeadphoneGlyph(Gdiplus::Graphics &g, Gdiplus::REAL cx,
+                                   Gdiplus::REAL cy, Gdiplus::REAL size,
+                                   Gdiplus::Color col) {
+  Gdiplus::REAL r = size * 0.44f;
+  Gdiplus::Pen arcPen(col, std::max<Gdiplus::REAL>(1.6f, size * 0.11f));
+  arcPen.SetStartCap(Gdiplus::LineCapRound);
+  arcPen.SetEndCap(Gdiplus::LineCapRound);
+  g.DrawArc(&arcPen, cx - r, cy - r, r * 2.0f, r * 2.0f, 190.0f, 160.0f);
+
+  Gdiplus::REAL cupW = std::max<Gdiplus::REAL>(2.8f, size * 0.22f);
+  Gdiplus::REAL cupH = std::max<Gdiplus::REAL>(5.0f, size * 0.42f);
+  Gdiplus::REAL cupY = cy - cupH * 0.15f;
+  Gdiplus::SolidBrush cupBrush(col);
+  Gdiplus::GraphicsPath lp;
+  AddRoundedRectPath(lp, cx - r - cupW * 0.35f, cupY, cupW, cupH, cupW * 0.45f);
+  g.FillPath(&cupBrush, &lp);
+  Gdiplus::GraphicsPath rp;
+  AddRoundedRectPath(rp, cx + r - cupW * 0.65f, cupY, cupW, cupH, cupW * 0.45f);
+  g.FillPath(&cupBrush, &rp);
+}
+
+static void DrawFullStatusPill(Gdiplus::Graphics &g, Gdiplus::REAL cx,
+                               Gdiplus::REAL y, int dpi,
+                               const std::wstring &label,
+                               Gdiplus::Color accentCol, Gdiplus::Color bgCol,
+                               Gdiplus::Color borderCol, float fade) {
+  Gdiplus::REAL pillW = (Gdiplus::REAL)MulDiv(276, dpi, 96);
+  Gdiplus::REAL pillH = (Gdiplus::REAL)MulDiv(34, dpi, 96);
+  Gdiplus::REAL px = cx - pillW * 0.5f;
+
+  Gdiplus::GraphicsPath pp;
+  AddRoundedRectPath(pp, px, y, pillW, pillH, pillH * 0.5f);
+  Gdiplus::SolidBrush bg(bgCol);
+  g.FillPath(&bg, &pp);
+  Gdiplus::Pen bp(borderCol, 1.2f);
+  g.DrawPath(&bp, &pp);
+
+  Gdiplus::REAL iconSize = (Gdiplus::REAL)MulDiv(15, dpi, 96);
+  DrawFullHeadphoneGlyph(g, px + (Gdiplus::REAL)MulDiv(24, dpi, 96),
+                         y + pillH * 0.5f, iconSize, accentCol);
+
+  Gdiplus::FontFamily ff(L"Segoe UI");
+  Gdiplus::Font tagFont(&ff, (Gdiplus::REAL)MulDiv(12, dpi, 96),
+                        Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+  Gdiplus::SolidBrush tagBrush(
+      Gdiplus::Color(ScaleWaveAlpha(238.0f, fade), 240, 246, 255));
+  Gdiplus::StringFormat fmt;
+  fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
+  fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+  fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+  Gdiplus::RectF tr(px + (Gdiplus::REAL)MulDiv(36, dpi, 96), y,
+                    pillW - (Gdiplus::REAL)MulDiv(48, dpi, 96), pillH);
+  g.DrawString(label.c_str(), -1, &tagFont, tr, &fmt, &tagBrush);
+}
+
+static void DrawShadowedText(Gdiplus::Graphics &g, const std::wstring &text,
+                             const Gdiplus::Font &font,
+                             const Gdiplus::RectF &rect,
+                             const Gdiplus::StringFormat &fmt,
+                             Gdiplus::Color textCol, int dpi, float fade,
+                             float shadowOffsetDip = 3.0f) {
+  Gdiplus::REAL off = shadowOffsetDip * (Gdiplus::REAL)dpi / 96.0f;
+  Gdiplus::RectF shRect(rect.X, rect.Y + off, rect.Width, rect.Height);
+  Gdiplus::SolidBrush shBrush(
+      Gdiplus::Color(ScaleWaveAlpha(145.0f, fade), 0, 0, 0));
+  g.DrawString(text.c_str(), -1, &font, shRect, &fmt, &shBrush);
+  Gdiplus::SolidBrush fgBrush(textCol);
+  g.DrawString(text.c_str(), -1, &font, rect, &fmt, &fgBrush);
+}
+
 static void RenderFullScreenOverlayContent(Gdiplus::Graphics &g,
                                            const FullScreenState *state,
                                            float surgeT, float animPhase,
@@ -2725,6 +2814,16 @@ static void RenderFullScreenOverlayContent(Gdiplus::Graphics &g,
     break;
   }
 
+  Gdiplus::REAL cx = (Gdiplus::REAL)w * 0.5f;
+  if (state->payload.style != FullScreenAnimStyle::AmoledMinimal) {
+    // Focal spotlight aura behind the main volume display
+    DrawFullRadialAura(
+        g, cx, centerY, (Gdiplus::REAL)MulDiv(340, dpi, 96),
+        (Gdiplus::REAL)MulDiv(240, dpi, 96),
+        Gdiplus::Color(ScaleWaveAlpha(46.0f, fade), accentCol.GetR(),
+                       accentCol.GetG(), accentCol.GetB()));
+  }
+
   Gdiplus::FontFamily ff(L"Segoe UI");
   Gdiplus::StringFormat fmt;
   fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
@@ -2732,40 +2831,51 @@ static void RenderFullScreenOverlayContent(Gdiplus::Graphics &g,
   fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
   fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
-  Gdiplus::REAL cx = (Gdiplus::REAL)w * 0.5f;
   Gdiplus::Font pctFont(&ff, pctSizeDip * (Gdiplus::REAL)dpi / 96.0f,
                         Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-  Gdiplus::SolidBrush pctBrush(
-      Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 252, 254, 255));
   std::wstring pctStr = std::to_wstring(displayPct) + L"%";
-  Gdiplus::RectF pctRect(cx - (Gdiplus::REAL)MulDiv(260, dpi, 96),
-                         centerY - (Gdiplus::REAL)MulDiv(76, dpi, 96),
-                         (Gdiplus::REAL)MulDiv(520, dpi, 96),
-                         (Gdiplus::REAL)MulDiv(152, dpi, 96));
-  g.DrawString(pctStr.c_str(), -1, &pctFont, pctRect, &fmt, &pctBrush);
+  Gdiplus::RectF pctRect(cx - (Gdiplus::REAL)MulDiv(280, dpi, 96),
+                         centerY - (Gdiplus::REAL)MulDiv(82, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(560, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(164, dpi, 96));
+  DrawShadowedText(
+      g, pctStr, pctFont, pctRect, fmt,
+      Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 252, 254, 255), dpi, fade,
+      3.5f);
 
   Gdiplus::REAL infoTop = (state->payload.style == FullScreenAnimStyle::CinematicRing ||
                            state->payload.style == FullScreenAnimStyle::WinterFrost)
-                              ? (centerY + (Gdiplus::REAL)MulDiv(182, dpi, 96))
-                              : (centerY + (Gdiplus::REAL)MulDiv(84, dpi, 96));
+                              ? (centerY + (Gdiplus::REAL)MulDiv(188, dpi, 96))
+                              : (centerY + (Gdiplus::REAL)MulDiv(92, dpi, 96));
 
-  Gdiplus::Font devFont(&ff, (Gdiplus::REAL)MulDiv(24, dpi, 96),
+  std::wstring statusLabel =
+      isClamped ? L"SAFETY LIMIT ACTIVE" : L"CONNECTED  \u00B7  PRESET ACTIVE";
+  Gdiplus::Color pillBg =
+      (state->payload.style == FullScreenAnimStyle::AmoledMinimal)
+          ? Gdiplus::Color(ScaleWaveAlpha(240.0f, fade), 0, 0, 0)
+          : Gdiplus::Color(ScaleWaveAlpha(145.0f, fade), 14, 18, 28);
+  Gdiplus::Color pillBorder(ScaleWaveAlpha(115.0f, fade), accentCol.GetR(),
+                            accentCol.GetG(), accentCol.GetB());
+  DrawFullStatusPill(g, cx, infoTop, dpi, statusLabel, accentCol, pillBg,
+                     pillBorder, fade);
+
+  Gdiplus::Font devFont(&ff, (Gdiplus::REAL)MulDiv(25, dpi, 96),
                         Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-  Gdiplus::SolidBrush devBrush(accentCol);
-  Gdiplus::RectF devRect(cx - (Gdiplus::REAL)MulDiv(420, dpi, 96), infoTop,
-                         (Gdiplus::REAL)MulDiv(840, dpi, 96),
+  Gdiplus::RectF devRect(cx - (Gdiplus::REAL)MulDiv(460, dpi, 96),
+                         infoTop + (Gdiplus::REAL)MulDiv(44, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(920, dpi, 96),
                          (Gdiplus::REAL)MulDiv(38, dpi, 96));
-  g.DrawString(state->payload.deviceName.c_str(), -1, &devFont, devRect, &fmt,
-               &devBrush);
+  DrawShadowedText(g, state->payload.deviceName, devFont, devRect, fmt,
+                   accentCol, dpi, fade, 2.0f);
 
-  Gdiplus::Font subFont(&ff, (Gdiplus::REAL)MulDiv(16, dpi, 96),
+  Gdiplus::Font subFont(&ff, (Gdiplus::REAL)MulDiv(15, dpi, 96),
                         Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
   Gdiplus::SolidBrush subBrush(
       Gdiplus::Color(ScaleWaveAlpha(215.0f, fade), 205, 215, 232));
-  Gdiplus::RectF subRect(cx - (Gdiplus::REAL)MulDiv(420, dpi, 96),
-                         infoTop + (Gdiplus::REAL)MulDiv(40, dpi, 96),
-                         (Gdiplus::REAL)MulDiv(840, dpi, 96),
-                         (Gdiplus::REAL)MulDiv(28, dpi, 96));
+  Gdiplus::RectF subRect(cx - (Gdiplus::REAL)MulDiv(460, dpi, 96),
+                         infoTop + (Gdiplus::REAL)MulDiv(84, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(920, dpi, 96),
+                         (Gdiplus::REAL)MulDiv(26, dpi, 96));
   g.DrawString(state->payload.subtitle.c_str(), -1, &subFont, subRect, &fmt,
                &subBrush);
 }
