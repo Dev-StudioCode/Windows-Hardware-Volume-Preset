@@ -68,10 +68,12 @@ Snowfall**, **AMOLED Pulse Beam**, **Sonar Ripple Rings**, **Aurora Northern
 Ribbon**, or **Stardust Sonic Particles** surging across the taskbar to your
 preset percentage badge.
 - **Full-Screen Connect Animation Overlay (`fullScreenAnim.enabled`, Off by Default):**
-Enable an optional click-through full-screen volume showcase (**Sonic
-Shockwave Halo**, **Aurora Borealis Curtain**, **Winter Christmas Snowstorm**,
-**AMOLED Minimalist Typography**, or **Concert Spectrum Stage**) that pauses
-the Mini-HUD and taskbar animations while enabled to prevent visual overlap.
+Enable an optional click-through full-screen volume showcase with focal
+spotlights and floating status pill badges across 7 themes (**Sonic Shockwave
+Halo**, **Aurora Borealis Curtain**, **Winter Christmas Snowstorm**, **AMOLED
+Minimalist Typography**, **Concert Spectrum Stage**, **Vinyl Studio Hi-Fi**,
+and **Cyberpunk Neural HUD**) that automatically pauses the Mini-HUD and
+taskbar animations while enabled to prevent visual overlap.
 - **One-Click Device Detection & Smart Matching:** Scan connected playback
 devices in the background, copy suggested keywords (such as `AirPods`, `Sony`,
 `FiiO`, `DAC`) straight to your clipboard, and match rules automatically.
