@@ -2457,22 +2457,48 @@ static void ReleaseFullScreenDib(FullScreenState *state) {
   }
 }
 
+static void DrawFullRadialAura(Gdiplus::Graphics &g, Gdiplus::REAL cx,
+                               Gdiplus::REAL cy, Gdiplus::REAL rx,
+                               Gdiplus::REAL ry, Gdiplus::Color centerColor) {
+  if (rx <= 1.0f || ry <= 1.0f || centerColor.GetA() == 0) {
+    return;
+  }
+  Gdiplus::GraphicsPath gp;
+  gp.AddEllipse(cx - rx, cy - ry, rx * 2.0f, ry * 2.0f);
+  Gdiplus::PathGradientBrush pgb(&gp);
+  pgb.SetCenterPoint(Gdiplus::PointF(cx, cy));
+  pgb.SetCenterColor(centerColor);
+  INT count = 1;
+  Gdiplus::Color surround[1] = {Gdiplus::Color(
+      0, centerColor.GetR(), centerColor.GetG(), centerColor.GetB())};
+  pgb.SetSurroundColors(surround, &count);
+  g.FillPath(&pgb, &gp);
+}
+
 static void DrawFullCinematicRing(Gdiplus::Graphics &g, int w, int h, int dpi,
                                   float animPhase, float fade,
                                   float displayPctF, Gdiplus::Color accentCol) {
-  Gdiplus::SolidBrush backdrop(
-      Gdiplus::Color(ScaleWaveAlpha(212.0f, fade), 7, 11, 19));
-  g.FillRectangle(&backdrop, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
+  Gdiplus::LinearGradientBrush bg(
+      Gdiplus::PointF(0.0f, 0.0f), Gdiplus::PointF(0.0f, (Gdiplus::REAL)h),
+      Gdiplus::Color(ScaleWaveAlpha(230.0f, fade), 5, 8, 15),
+      Gdiplus::Color(ScaleWaveAlpha(242.0f, fade), 10, 14, 24));
+  g.FillRectangle(&bg, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
 
   Gdiplus::REAL cx = (Gdiplus::REAL)w * 0.5f;
   Gdiplus::REAL cy = (Gdiplus::REAL)h * 0.44f;
 
+  DrawFullRadialAura(
+      g, cx, cy, (Gdiplus::REAL)MulDiv(420, dpi, 96),
+      (Gdiplus::REAL)MulDiv(420, dpi, 96),
+      Gdiplus::Color(ScaleWaveAlpha(44.0f, fade), accentCol.GetR(),
+                     accentCol.GetG(), accentCol.GetB()));
+
   // Expanding sonar shockwave rings
   for (int i = 0; i < 4; i++) {
     float frac = fmodf(animPhase * 0.22f + (float)i * 0.25f, 1.0f);
-    Gdiplus::REAL rad = (Gdiplus::REAL)MulDiv(150, dpi, 96) +
-                        frac * (Gdiplus::REAL)MulDiv(260, dpi, 96);
-    BYTE ra = ScaleWaveAlpha(120.0f * (1.0f - frac), fade);
+    Gdiplus::REAL rad = (Gdiplus::REAL)MulDiv(162, dpi, 96) +
+                        frac * (Gdiplus::REAL)MulDiv(280, dpi, 96);
+    BYTE ra = ScaleWaveAlpha(115.0f * (1.0f - frac), fade);
     Gdiplus::Pen rp(
         Gdiplus::Color(ra, accentCol.GetR(), accentCol.GetG(),
                        accentCol.GetB()),
@@ -2480,43 +2506,105 @@ static void DrawFullCinematicRing(Gdiplus::Graphics &g, int w, int h, int dpi,
     g.DrawEllipse(&rp, cx - rad, cy - rad, rad * 2.0f, rad * 2.0f);
   }
 
-  // Hero progress dial ring around percentage readout
-  Gdiplus::REAL ringR = (Gdiplus::REAL)MulDiv(155, dpi, 96);
+  // Tactile inner glass dial disk
+  Gdiplus::REAL ringR = (Gdiplus::REAL)MulDiv(156, dpi, 96);
+  Gdiplus::REAL innerR = (Gdiplus::REAL)MulDiv(132, dpi, 96);
+  Gdiplus::LinearGradientBrush diskBg(
+      Gdiplus::PointF(cx, cy - innerR), Gdiplus::PointF(cx, cy + innerR),
+      Gdiplus::Color(ScaleWaveAlpha(175.0f, fade), 20, 26, 38),
+      Gdiplus::Color(ScaleWaveAlpha(195.0f, fade), 9, 13, 21));
+  g.FillEllipse(&diskBg, cx - innerR, cy - innerR, innerR * 2.0f,
+                innerR * 2.0f);
+  Gdiplus::Pen innerRim(
+      Gdiplus::Color(ScaleWaveAlpha(48.0f, fade), 255, 255, 255), 1.2f);
+  g.DrawEllipse(&innerRim, cx - innerR, cy - innerR, innerR * 2.0f,
+                innerR * 2.0f);
+
+  // 37 radial precision gauge ticks around perimeter (135 deg -> 405 deg)
+  constexpr float kPi = 3.14159265f;
+  float pctClamped = std::clamp(displayPctF, 0.0f, 100.0f);
+  Gdiplus::REAL tickInner = (Gdiplus::REAL)MulDiv(172, dpi, 96);
+  Gdiplus::REAL tickOuter = (Gdiplus::REAL)MulDiv(182, dpi, 96);
+  for (int t = 0; t <= 36; t++) {
+    float frac = (float)t / 36.0f;
+    float deg = 135.0f + frac * 270.0f;
+    float rad = deg * kPi / 180.0f;
+    bool lit = (frac * 100.0f <= pctClamped + 0.5f);
+    Gdiplus::REAL lenBoost = (t % 6 == 0) ? (Gdiplus::REAL)MulDiv(4, dpi, 96) : 0.0f;
+    Gdiplus::Color tCol =
+        lit ? accentCol
+            : Gdiplus::Color(ScaleWaveAlpha(45.0f, fade), 255, 255, 255);
+    Gdiplus::Pen tp(tCol, (t % 6 == 0) ? 2.2f : 1.3f);
+    g.DrawLine(&tp, cx + cosf(rad) * tickInner, cy + sinf(rad) * tickInner,
+               cx + cosf(rad) * (tickOuter + lenBoost),
+               cy + sinf(rad) * (tickOuter + lenBoost));
+  }
+
+  // Main dial arc + glowing head flare
   Gdiplus::Pen trackPen(
-      Gdiplus::Color(ScaleWaveAlpha(56.0f, fade), 255, 255, 255),
+      Gdiplus::Color(ScaleWaveAlpha(52.0f, fade), 255, 255, 255),
       (Gdiplus::REAL)MulDiv(10, dpi, 96));
   trackPen.SetStartCap(Gdiplus::LineCapRound);
   trackPen.SetEndCap(Gdiplus::LineCapRound);
   g.DrawArc(&trackPen, cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f,
             135.0f, 270.0f);
 
-  float sweep = 270.0f * (std::clamp(displayPctF, 0.0f, 100.0f) / 100.0f);
+  float sweep = 270.0f * (pctClamped / 100.0f);
   if (sweep > 1.0f) {
     Gdiplus::Pen sweepPen(accentCol, (Gdiplus::REAL)MulDiv(10, dpi, 96));
     sweepPen.SetStartCap(Gdiplus::LineCapRound);
     sweepPen.SetEndCap(Gdiplus::LineCapRound);
     g.DrawArc(&sweepPen, cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f,
               135.0f, sweep);
+
+    float endRad = (135.0f + sweep) * kPi / 180.0f;
+    Gdiplus::REAL hx = cx + cosf(endRad) * ringR;
+    Gdiplus::REAL hy = cy + sinf(endRad) * ringR;
+    DrawFullRadialAura(
+        g, hx, hy, (Gdiplus::REAL)MulDiv(24, dpi, 96),
+        (Gdiplus::REAL)MulDiv(24, dpi, 96),
+        Gdiplus::Color(ScaleWaveAlpha(175.0f, fade), accentCol.GetR(),
+                       accentCol.GetG(), accentCol.GetB()));
+    Gdiplus::REAL dotR = (Gdiplus::REAL)MulDiv(5, dpi, 96);
+    Gdiplus::SolidBrush headBrush(
+        Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 255, 255, 255));
+    g.FillEllipse(&headBrush, hx - dotR, hy - dotR, dotR * 2.0f, dotR * 2.0f);
   }
 }
 
 static void DrawFullAuroraCurtain(Gdiplus::Graphics &g, int w, int h, int dpi,
                                   float animPhase, float fade,
                                   float displayPctF) {
-  Gdiplus::SolidBrush sky(
-      Gdiplus::Color(ScaleWaveAlpha(218.0f, fade), 6, 10, 24));
+  Gdiplus::LinearGradientBrush sky(
+      Gdiplus::PointF(0.0f, 0.0f), Gdiplus::PointF(0.0f, (Gdiplus::REAL)h),
+      Gdiplus::Color(ScaleWaveAlpha(235.0f, fade), 4, 8, 22),
+      Gdiplus::Color(ScaleWaveAlpha(242.0f, fade), 10, 16, 36));
   g.FillRectangle(&sky, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
 
-  const int steps = 40;
-  for (int band = 0; band < 3; band++) {
+  // Subtle arctic starfield
+  for (int s = 0; s < 28; s++) {
+    float sx = (float)w * fmodf((float)s * 0.293f + 0.07f, 1.0f);
+    float sy = (float)h * 0.56f * fmodf((float)s * 0.417f + 0.05f, 1.0f);
+    float tw = 0.45f + 0.55f * sinf(animPhase * 1.4f + (float)s * 1.9f);
+    Gdiplus::REAL sr = (Gdiplus::REAL)MulDiv((s % 4 == 0) ? 2 : 1, dpi, 96);
+    Gdiplus::SolidBrush sb(
+        Gdiplus::Color(ScaleWaveAlpha(170.0f * tw, fade), 224, 242, 254));
+    g.FillEllipse(&sb, sx - sr, sy - sr, sr * 2.0f, sr * 2.0f);
+  }
+
+  // 4 layered undulating northern lights curtains
+  const int steps = 48;
+  for (int band = 0; band < 4; band++) {
     std::vector<Gdiplus::PointF> pts;
     pts.reserve(steps + 3);
-    float baseY = (float)h * (0.24f + 0.22f * (float)band);
-    float amp = (float)MulDiv(34 + band * 12, dpi, 96);
+    float baseY = (float)h * (0.20f + 0.16f * (float)band);
+    float amp = (float)MulDiv(30 + band * 10, dpi, 96);
     for (int i = 0; i <= steps; i++) {
       float u = (float)i / (float)steps;
       float px = (float)w * u;
-      float py = baseY + amp * sinf(u * 5.2f - animPhase * (0.8f + 0.25f * band));
+      float py = baseY +
+                 amp * sinf(u * (4.6f + 0.5f * band) -
+                            animPhase * (0.75f + 0.22f * band));
       pts.push_back(Gdiplus::PointF(px, py));
     }
     pts.push_back(Gdiplus::PointF((float)w, (float)h));
@@ -2524,27 +2612,32 @@ static void DrawFullAuroraCurtain(Gdiplus::Graphics &g, int w, int h, int dpi,
 
     Gdiplus::Color topC =
         (band == 0)
-            ? Gdiplus::Color(ScaleWaveAlpha(78.0f, fade), 16, 185, 129)
+            ? Gdiplus::Color(ScaleWaveAlpha(72.0f, fade), 16, 185, 129)
             : ((band == 1)
                    ? Gdiplus::Color(ScaleWaveAlpha(82.0f, fade), 45, 212, 191)
-                   : Gdiplus::Color(ScaleWaveAlpha(90.0f, fade), 139, 92, 246));
+                   : ((band == 2)
+                          ? Gdiplus::Color(ScaleWaveAlpha(78.0f, fade), 56, 189,
+                                           248)
+                          : Gdiplus::Color(ScaleWaveAlpha(88.0f, fade), 139, 92,
+                                           246)));
     Gdiplus::LinearGradientBrush br(
         Gdiplus::PointF(0.0f, baseY - amp), Gdiplus::PointF(0.0f, (float)h),
         topC, Gdiplus::Color(0, topC.GetR(), topC.GetG(), topC.GetB()));
     g.FillPolygon(&br, pts.data(), (INT)pts.size());
   }
 
-  // Luminous horizontal aurora volume gauge below center
-  Gdiplus::REAL barW = (Gdiplus::REAL)MulDiv(420, dpi, 96);
-  Gdiplus::REAL barH = (Gdiplus::REAL)MulDiv(6, dpi, 96);
+  // Luminous horizontal aurora volume gauge with glowing trailing orb
+  Gdiplus::REAL barW = (Gdiplus::REAL)MulDiv(460, dpi, 96);
+  Gdiplus::REAL barH = (Gdiplus::REAL)MulDiv(8, dpi, 96);
   Gdiplus::REAL bx = ((Gdiplus::REAL)w - barW) * 0.5f;
   Gdiplus::REAL by = (Gdiplus::REAL)h * 0.72f;
   Gdiplus::GraphicsPath trackP;
   AddRoundedRectPath(trackP, bx, by, barW, barH, barH * 0.5f);
-  Gdiplus::SolidBrush tb(Gdiplus::Color(ScaleWaveAlpha(54.0f, fade), 255, 255, 255));
+  Gdiplus::SolidBrush tb(
+      Gdiplus::Color(ScaleWaveAlpha(48.0f, fade), 255, 255, 255));
   g.FillPath(&tb, &trackP);
-  Gdiplus::REAL fillW =
-      std::max<Gdiplus::REAL>(barH, barW * (std::clamp(displayPctF, 0.0f, 100.0f) / 100.0f));
+  Gdiplus::REAL fillW = std::max<Gdiplus::REAL>(
+      barH, barW * (std::clamp(displayPctF, 0.0f, 100.0f) / 100.0f));
   Gdiplus::GraphicsPath fillP;
   AddRoundedRectPath(fillP, bx, by, fillW, barH, barH * 0.5f);
   Gdiplus::LinearGradientBrush fb(
@@ -2552,42 +2645,89 @@ static void DrawFullAuroraCurtain(Gdiplus::Graphics &g, int w, int h, int dpi,
       Gdiplus::Color(ScaleWaveAlpha(245.0f, fade), 45, 212, 191),
       Gdiplus::Color(ScaleWaveAlpha(245.0f, fade), 167, 139, 250));
   g.FillPath(&fb, &fillP);
+
+  Gdiplus::REAL orbX = bx + fillW;
+  Gdiplus::REAL orbY = by + barH * 0.5f;
+  DrawFullRadialAura(
+      g, orbX, orbY, (Gdiplus::REAL)MulDiv(22, dpi, 96),
+      (Gdiplus::REAL)MulDiv(22, dpi, 96),
+      Gdiplus::Color(ScaleWaveAlpha(185.0f, fade), 45, 212, 191));
+  Gdiplus::REAL orbR = (Gdiplus::REAL)MulDiv(5, dpi, 96);
+  Gdiplus::SolidBrush orbDot(
+      Gdiplus::Color(ScaleWaveAlpha(255.0f, fade), 255, 255, 255));
+  g.FillEllipse(&orbDot, orbX - orbR, orbY - orbR, orbR * 2.0f, orbR * 2.0f);
 }
 
 static void DrawFullWinterFrost(Gdiplus::Graphics &g, int w, int h, int dpi,
                                 float animPhase, float fade,
                                 float displayPctF) {
   Gdiplus::LinearGradientBrush nightGrad(
-      Gdiplus::PointF(0.0f, 0.0f), Gdiplus::PointF((Gdiplus::REAL)w, (Gdiplus::REAL)h),
-      Gdiplus::Color(ScaleWaveAlpha(224.0f, fade), 7, 26, 19),
-      Gdiplus::Color(ScaleWaveAlpha(224.0f, fade), 36, 12, 20));
+      Gdiplus::PointF(0.0f, 0.0f),
+      Gdiplus::PointF((Gdiplus::REAL)w, (Gdiplus::REAL)h),
+      Gdiplus::Color(ScaleWaveAlpha(232.0f, fade), 6, 28, 20),
+      Gdiplus::Color(ScaleWaveAlpha(238.0f, fade), 44, 12, 22));
   g.FillRectangle(&nightGrad, 0.0f, 0.0f, (Gdiplus::REAL)w, (Gdiplus::REAL)h);
 
-  // Falling glowing snowflakes across the viewport
-  for (int i = 0; i < 42; i++) {
+  // Festive warm fairy string bulbs draped across upper edge
+  Gdiplus::REAL bulbStep = (Gdiplus::REAL)w / 14.0f;
+  for (int b = 1; b < 14; b++) {
+    float u = (float)b / 14.0f;
+    Gdiplus::REAL bx = (Gdiplus::REAL)b * bulbStep;
+    Gdiplus::REAL sag = (Gdiplus::REAL)MulDiv(36, dpi, 96) * sinf(u * 3.14159f);
+    Gdiplus::REAL by = (Gdiplus::REAL)MulDiv(18, dpi, 96) + sag;
+    float tw = 0.65f + 0.35f * sinf(animPhase * 2.0f + (float)b * 1.3f);
+    Gdiplus::Color glowCol =
+        (b % 3 == 0)
+            ? Gdiplus::Color(ScaleWaveAlpha(120.0f * tw, fade), 246, 196, 83)
+            : ((b % 3 == 1)
+                   ? Gdiplus::Color(ScaleWaveAlpha(110.0f * tw, fade), 248, 81,
+                                    73)
+                   : Gdiplus::Color(ScaleWaveAlpha(110.0f * tw, fade), 52, 211,
+                                    153));
+    DrawFullRadialAura(g, bx, by, (Gdiplus::REAL)MulDiv(28, dpi, 96),
+                       (Gdiplus::REAL)MulDiv(28, dpi, 96), glowCol);
+    Gdiplus::REAL br = (Gdiplus::REAL)MulDiv(4, dpi, 96);
+    Gdiplus::SolidBrush bBrush(Gdiplus::Color(ScaleWaveAlpha(245.0f, fade),
+                                              glowCol.GetR(), glowCol.GetG(),
+                                              glowCol.GetB()));
+    g.FillEllipse(&bBrush, bx - br, by - br, br * 2.0f, br * 2.0f);
+  }
+
+  // Depth-layered snowstorm particles
+  for (int i = 0; i < 54; i++) {
     float sx =
         fmodf((float)w * (fmodf((float)i * 0.37f, 1.0f)) +
-                  sinf(animPhase * 0.8f + (float)i) * (float)MulDiv(18, dpi, 96) +
+                  sinf(animPhase * 0.85f + (float)i) * (float)MulDiv(22, dpi, 96) +
                   (float)w,
               (float)w);
     float sy = fmodf(((float)h * fmodf((float)i * 0.19f, 1.0f)) +
-                         animPhase * (float)MulDiv(55, dpi, 96),
+                         animPhase * (float)MulDiv(48 + (i % 3) * 14, dpi, 96),
                      (float)h);
-    Gdiplus::REAL r = (Gdiplus::REAL)MulDiv((i % 3 == 0) ? 4 : 2, dpi, 96);
+    Gdiplus::REAL r = (Gdiplus::REAL)MulDiv((i % 4 == 0) ? 4 : ((i % 2 == 0) ? 2 : 1), dpi, 96);
     Gdiplus::Color col =
-        (i % 5 == 0)
-            ? Gdiplus::Color(ScaleWaveAlpha(175.0f, fade), 246, 196, 83)
-            : Gdiplus::Color(ScaleWaveAlpha(165.0f, fade), 240, 248, 255);
+        (i % 6 == 0)
+            ? Gdiplus::Color(ScaleWaveAlpha(185.0f, fade), 246, 196, 83)
+            : Gdiplus::Color(ScaleWaveAlpha(175.0f, fade), 240, 248, 255);
     Gdiplus::SolidBrush sb(col);
     g.FillEllipse(&sb, sx - r, sy - r, r * 2.0f, r * 2.0f);
   }
 
-  // Festive gold outer halo arc
+  // Evergreen frosted medallion + ornate double golden halo
   Gdiplus::REAL cx = (Gdiplus::REAL)w * 0.5f;
   Gdiplus::REAL cy = (Gdiplus::REAL)h * 0.44f;
+  Gdiplus::REAL innerR = (Gdiplus::REAL)MulDiv(136, dpi, 96);
+  Gdiplus::SolidBrush medalBg(
+      Gdiplus::Color(ScaleWaveAlpha(180.0f, fade), 8, 28, 20));
+  g.FillEllipse(&medalBg, cx - innerR, cy - innerR, innerR * 2.0f,
+                innerR * 2.0f);
+  Gdiplus::Pen innerGold(
+      Gdiplus::Color(ScaleWaveAlpha(80.0f, fade), 246, 196, 83), 1.4f);
+  g.DrawEllipse(&innerGold, cx - innerR, cy - innerR, innerR * 2.0f,
+                innerR * 2.0f);
+
   Gdiplus::REAL ringR = (Gdiplus::REAL)MulDiv(156, dpi, 96);
   Gdiplus::Pen trackPen(
-      Gdiplus::Color(ScaleWaveAlpha(64.0f, fade), 246, 196, 83),
+      Gdiplus::Color(ScaleWaveAlpha(58.0f, fade), 246, 196, 83),
       (Gdiplus::REAL)MulDiv(8, dpi, 96));
   g.DrawEllipse(&trackPen, cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f);
 
@@ -2600,6 +2740,14 @@ static void DrawFullWinterFrost(Gdiplus::Graphics &g, int w, int h, int dpi,
     goldPen.SetEndCap(Gdiplus::LineCapRound);
     g.DrawArc(&goldPen, cx - ringR, cy - ringR, ringR * 2.0f, ringR * 2.0f,
               -90.0f, sweep);
+
+    float endRad = (-90.0f + sweep) * 3.14159265f / 180.0f;
+    Gdiplus::REAL hx = cx + cosf(endRad) * ringR;
+    Gdiplus::REAL hy = cy + sinf(endRad) * ringR;
+    DrawFullRadialAura(
+        g, hx, hy, (Gdiplus::REAL)MulDiv(20, dpi, 96),
+        (Gdiplus::REAL)MulDiv(20, dpi, 96),
+        Gdiplus::Color(ScaleWaveAlpha(185.0f, fade), 246, 196, 83));
   }
 }
 
@@ -2663,24 +2811,6 @@ static void DrawFullSpectrumStage(Gdiplus::Graphics &g, int w, int h, int dpi,
     Gdiplus::SolidBrush bb(col);
     g.FillPath(&bb, &bp);
   }
-}
-
-static void DrawFullRadialAura(Gdiplus::Graphics &g, Gdiplus::REAL cx,
-                               Gdiplus::REAL cy, Gdiplus::REAL rx,
-                               Gdiplus::REAL ry, Gdiplus::Color centerColor) {
-  if (rx <= 1.0f || ry <= 1.0f || centerColor.GetA() == 0) {
-    return;
-  }
-  Gdiplus::GraphicsPath gp;
-  gp.AddEllipse(cx - rx, cy - ry, rx * 2.0f, ry * 2.0f);
-  Gdiplus::PathGradientBrush pgb(&gp);
-  pgb.SetCenterPoint(Gdiplus::PointF(cx, cy));
-  pgb.SetCenterColor(centerColor);
-  INT count = 1;
-  Gdiplus::Color surround[1] = {Gdiplus::Color(
-      0, centerColor.GetR(), centerColor.GetG(), centerColor.GetB())};
-  pgb.SetSurroundColors(surround, &count);
-  g.FillPath(&pgb, &gp);
 }
 
 static void DrawFullHeadphoneGlyph(Gdiplus::Graphics &g, Gdiplus::REAL cx,
